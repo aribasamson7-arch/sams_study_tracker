@@ -20,7 +20,8 @@
     10. Study Assistant (floating chat)
     11. Welcome screen & login
     12. Lively extras (dark mode, pop-up messages, confetti)
-    13. Start the app
+    13. Install as an app (PWA)
+    14. Start the app
    ========================================================= */
 
 
@@ -1218,6 +1219,8 @@ function setTheme(theme) {
     delete document.documentElement.dataset.theme;
   }
   try { localStorage.setItem("studyTrackerTheme", theme); } catch (error) {}
+  // the colour of the phone's top status bar follows light / dark mode
+  document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#121a11" : "#ffffff";
   // every theme button shows what it will switch TO
   document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
     // the icon and the word are in separate <span>s so phones can show just the icon
@@ -1276,7 +1279,66 @@ function setupStatCards() {
 
 
 /* ---------------------------------------------------------
-   13. START THE APP
+   13. INSTALL AS AN APP (PWA = Progressive Web App)
+   - registers sw.js (saves the app's files so it works offline)
+   - shows "📲 Install app" buttons until the app is installed
+   --------------------------------------------------------- */
+let installPrompt = null;   // Chrome gives us this when the app can be installed
+
+// true when you are using the installed app (not a browser tab)
+function isInstalledApp() {
+  return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+}
+
+function showInstallButtons(show) {
+  document.querySelectorAll(".install-trigger").forEach(function (button) { button.hidden = !show; });
+}
+
+function setupInstall() {
+  // 1. Register the service worker (only works on https:// websites, like GitHub Pages)
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    navigator.serviceWorker.register("sw.js").catch(function (error) {
+      console.log("Service worker not registered:", error);
+    });
+  }
+
+  // 2. Already installed? Then no install buttons.
+  if (isInstalledApp()) return;
+  showInstallButtons(true);
+
+  // 3. Chrome / Edge / Samsung Internet tell us when the app can be installed
+  window.addEventListener("beforeinstallprompt", function (event) {
+    event.preventDefault();      // don't show the browser's own small banner...
+    installPrompt = event;       // ...keep it for when you press our button
+    showInstallButtons(true);
+  });
+
+  // 4. Pressing an "Install app" button
+  document.querySelectorAll(".install-trigger").forEach(function (button) {
+    button.addEventListener("click", async function () {
+      if (installPrompt) {
+        installPrompt.prompt();                        // the phone asks "Install Study Tracker?"
+        const choice = await installPrompt.userChoice;
+        if (choice.outcome === "accepted") toast("Installing… look for the icon on your home screen 🎉");
+        installPrompt = null;
+      } else if (/iphone|ipad|ipod/i.test(navigator.userAgent)) {
+        alert("On iPhone: open this site in Safari, tap the Share button (square with an arrow), then 'Add to Home Screen'.");
+      } else {
+        alert("To install: open this site in Chrome, tap the ⋮ menu (top right), then 'Install app' or 'Add to Home screen'.");
+      }
+    });
+  });
+
+  // 5. Installed! Hide the buttons.
+  window.addEventListener("appinstalled", function () {
+    showInstallButtons(false);
+    toast("App installed! Open it from your home screen 🎉");
+  });
+}
+
+
+/* ---------------------------------------------------------
+   14. START THE APP
    renderAll() redraws every part of the page from "data".
    We call it whenever something changes.
    --------------------------------------------------------- */
@@ -1310,6 +1372,7 @@ setupTheme();
 setupStatCards();
 setupLogout();
 setupHome();
+setupInstall();
 $("taskDue").value = todayString();
 renderAll();
 setupLogin();   // shows the welcome screen (or goes straight in if already logged in)

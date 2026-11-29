@@ -48,14 +48,20 @@ function getDefaultData() {
       { id: makeId(), code: "AEN 105", name: "Communication Skills", credits: 3, lecturer: "Online", cat: null, exam: null }
     ],
     tasks: [],
-    sessions: []
+    sessions: [],
+    timetable: getDefaultTimetable()
   };
 }
 
 function loadData() {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) return JSON.parse(saved);
+    if (saved) {
+      const loaded = JSON.parse(saved);
+      // data saved by an older version has no timetable yet: give it the original one
+      if (!loaded.timetable) loaded.timetable = getDefaultTimetable();
+      return loaded;
+    }
   } catch (error) {
     console.log("Could not load saved data:", error);
   }
@@ -70,7 +76,7 @@ function saveData() {
   }
 }
 
-// "data" holds everything: units, tasks and study sessions.
+// "data" holds everything: units, tasks, study sessions and the timetable.
 let data;
 
 
@@ -456,22 +462,27 @@ function setMark(unitId, field, value, max) {
 
 
 /* ---------------------------------------------------------
-   7b. TIMETABLE
-   Each class is one object. Times use the 24-hour clock
-   ("15:00" = 3 PM) because that makes them easy to compare.
-   To add, change or remove a class, just edit this list.
+   7b. TIMETABLE (editable)
+   Your classes are saved in data.timetable, so you can add,
+   edit and delete them on the Timetable page.
+   Times use the 24-hour clock ("15:00" = 3 PM) because that
+   makes them easy to compare.
    --------------------------------------------------------- */
-const timetable = [
-  { day: "Monday",    unit: "CCS 115", room: "TB2",         start: "09:00", end: "12:00" },
-  { day: "Monday",    unit: "MAS 103", room: "TB2",         start: "15:00", end: "17:00" },
-  { day: "Tuesday",   unit: "CCS 119", room: "TB2",         start: "10:00", end: "12:00" },
-  { day: "Tuesday",   unit: "CIR 103", room: "NL2",         start: "12:00", end: "15:00" },
-  { day: "Wednesday", unit: "CCS 121", room: "LAB 1, 3, 4", start: "08:00", end: "10:00" },
-  { day: "Wednesday", unit: "CIR 107", room: "LAB 5",       start: "13:00", end: "15:00" },
-  { day: "Thursday",  unit: "CCS 119", room: "TB2",         start: "10:00", end: "11:00" },
-  { day: "Friday",    unit: "CIR 107", room: "Online",      start: "07:00", end: "09:00" },
-  { day: "Friday",    unit: "CIR 101", room: "Online",      start: "10:00", end: "12:00" }
-];
+
+// The original Semester 1 timetable. Used the first time, and by "Restore original timetable".
+function getDefaultTimetable() {
+  return [
+    { id: makeId(), day: "Monday",    unit: "CCS 115", room: "TB2",         start: "09:00", end: "12:00" },
+    { id: makeId(), day: "Monday",    unit: "MAS 103", room: "TB2",         start: "15:00", end: "17:00" },
+    { id: makeId(), day: "Tuesday",   unit: "CCS 119", room: "TB2",         start: "10:00", end: "12:00" },
+    { id: makeId(), day: "Tuesday",   unit: "CIR 103", room: "NL2",         start: "12:00", end: "15:00" },
+    { id: makeId(), day: "Wednesday", unit: "CCS 121", room: "LAB 1, 3, 4", start: "08:00", end: "10:00" },
+    { id: makeId(), day: "Wednesday", unit: "CIR 107", room: "LAB 5",       start: "13:00", end: "15:00" },
+    { id: makeId(), day: "Thursday",  unit: "CCS 119", room: "TB2",         start: "10:00", end: "11:00" },
+    { id: makeId(), day: "Friday",    unit: "CIR 107", room: "Online",      start: "07:00", end: "09:00" },
+    { id: makeId(), day: "Friday",    unit: "CIR 101", room: "Online",      start: "10:00", end: "12:00" }
+  ];
+}
 
 const WEEK_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 
@@ -504,7 +515,7 @@ function unitName(code) {
 
 // All classes on one day, earliest first
 function classesOn(day) {
-  return timetable
+  return data.timetable
     .filter(function (c) { return c.day === day; })
     .sort(function (a, b) { return a.start.localeCompare(b.start); });
 }
@@ -517,9 +528,15 @@ function classStatus(c) {
   return "";
 }
 
-// The HTML for one class box
-function classHTML(c, status) {
-  return '<div class="class-item ' + status + '">' +
+// The HTML for one class box. showActions = true adds the edit (✎) and delete (✕) buttons.
+function classHTML(c, status, showActions) {
+  const actions = showActions
+    ? '<div class="class-actions">' +
+        '<button class="icon-btn edit" title="Edit" onclick="startEditClass(\'' + c.id + '\')">✎</button>' +
+        '<button class="icon-btn" title="Delete" onclick="deleteClass(\'' + c.id + '\')">✕</button>' +
+      "</div>"
+    : "";
+  return '<div class="class-item ' + status + '">' + actions +
     '<div class="class-time">' + formatTime(c.start) + " – " + formatTime(c.end) + "</div>" +
     "<strong>" + escapeHTML(c.unit) + "</strong>" +
     (status === "now" ? ' <span class="badge soon">Now</span>' : "") +
@@ -531,19 +548,110 @@ function classHTML(c, status) {
 // The Timetable tab: one card per weekday
 function renderTimetable() {
   const today = todayName();
+  // show Saturday too, but only if you have a Saturday class
+  const days = classesOn("Saturday").length > 0 ? WEEK_DAYS.concat(["Saturday"]) : WEEK_DAYS;
   let html = "";
-  WEEK_DAYS.forEach(function (day) {
+  days.forEach(function (day) {
     const isToday = day === today;
     html += '<div class="card day' + (isToday ? " today" : "") + '">';
     html += "<h3>" + day + (isToday ? ' <span class="badge">Today</span>' : "") + "</h3>";
     const classes = classesOn(day);
     if (classes.length === 0) html += '<p class="hint">No classes</p>';
     classes.forEach(function (c) {
-      html += classHTML(c, isToday ? classStatus(c) : "");
+      html += classHTML(c, isToday ? classStatus(c) : "", true);
     });
     html += "</div>";
   });
   $("weekGrid").innerHTML = html;
+  fillTimetableUnits();
+}
+
+// Fill the unit dropdown in the timetable form with your unit codes
+function fillTimetableUnits() {
+  const select = $("ttUnit");
+  const previous = select.value;
+  let options = "";
+  data.units.forEach(function (u) {
+    options += '<option value="' + escapeHTML(u.code) + '">' + escapeHTML(u.code + " – " + u.name) + "</option>";
+  });
+  select.innerHTML = options;
+  if (previous) select.value = previous;
+}
+
+// --- Adding, editing and deleting classes ---
+let editingClassId = null;   // null = adding a new class; an id = editing that class
+
+function setupTimetableForm() {
+  $("classForm").addEventListener("submit", function (event) {
+    event.preventDefault();
+    const start = $("ttStart").value;
+    const end = $("ttEnd").value;
+    if (end <= start) {
+      alert("The end time must be after the start time.");
+      return;
+    }
+    const details = {
+      day: $("ttDay").value,
+      unit: $("ttUnit").value,
+      room: $("ttRoom").value.trim(),
+      start: start,
+      end: end
+    };
+    if (editingClassId) {
+      // update the class we are editing
+      const c = data.timetable.find(function (x) { return x.id === editingClassId; });
+      Object.assign(c, details);   // copies the new details into the class
+    } else {
+      // add a new class
+      details.id = makeId();
+      data.timetable.push(details);
+    }
+    saveData();
+    stopEditClass();
+    renderAll();
+  });
+
+  $("ttCancel").addEventListener("click", stopEditClass);
+
+  $("ttRestore").addEventListener("click", function () {
+    if (!confirm("Replace your timetable with the original Semester 1 timetable?")) return;
+    data.timetable = getDefaultTimetable();
+    saveData();
+    stopEditClass();
+    renderAll();
+  });
+}
+
+// Put a class's details into the form so you can change them
+function startEditClass(id) {
+  const c = data.timetable.find(function (x) { return x.id === id; });
+  editingClassId = id;
+  $("ttDay").value = c.day;
+  $("ttUnit").value = c.unit;
+  $("ttRoom").value = c.room;
+  $("ttStart").value = c.start;
+  $("ttEnd").value = c.end;
+  $("ttSubmit").textContent = "Save changes";
+  $("ttCancel").hidden = false;
+  $("formTitle").textContent = "Edit class";
+  $("classForm").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+// Go back to "add a new class" mode and clear the form
+function stopEditClass() {
+  editingClassId = null;
+  $("classForm").reset();
+  $("ttSubmit").textContent = "Add class";
+  $("ttCancel").hidden = true;
+  $("formTitle").textContent = "Add a class";
+}
+
+function deleteClass(id) {
+  if (!confirm("Delete this class from your timetable?")) return;
+  data.timetable = data.timetable.filter(function (x) { return x.id !== id; });
+  if (editingClassId === id) stopEditClass();
+  saveData();
+  renderAll();
 }
 
 // The "Today's classes" card on the Dashboard
@@ -660,6 +768,7 @@ function setupBackup() {
       try {
         const imported = JSON.parse(reader.result);
         if (!imported.units || !imported.tasks || !imported.sessions) throw new Error("wrong file");
+        if (!imported.timetable) imported.timetable = getDefaultTimetable();
         data = imported;
         saveData();
         renderAll();
@@ -756,7 +865,7 @@ function getAnswer(question) {
     return q.replace(/\s/g, "").includes(u.code.toLowerCase().replace(/\s/g, ""));
   });
   if (unit) {
-    const lessons = timetable.filter(function (c) { return c.unit === unit.code; });
+    const lessons = data.timetable.filter(function (c) { return c.unit === unit.code; });
     let text = unit.code + ": " + unit.name + "\nLecturer: " + (unit.lecturer || "not set");
     text += lessons.length
       ? "\nClasses:\n" + lessons.map(function (c) { return "• " + c.day + ", " + formatTime(c.start) + " - " + formatTime(c.end) + " in " + c.room; }).join("\n")
@@ -904,6 +1013,7 @@ setupUnitForm();
 setupTaskForm();
 setupTimer();
 setupBackup();
+setupTimetableForm();
 setupChat();
 $("taskDue").value = todayString();
 renderAll();

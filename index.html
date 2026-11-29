@@ -3,15 +3,22 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>_userissams</title>
+  <title>My Study Tracker</title>
   <link rel="icon" href="images/logo.svg" type="image/svg+xml">
+  <!-- These lines make the website installable as an app (a "PWA") -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="apple-touch-icon" href="images/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Study Tracker">
   <!-- Font from Google Fonts (Instrument Sans) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap">
-  <!-- "?v=4" is a version number. Change it (v=5, v=6...) every time you update the CSS or JS,
+  <!-- "?v=5" is a version number. Change it (v=6, v=7...) every time you update the CSS or JS,
        so browsers download the new file instead of using an old saved copy. -->
-  <link rel="stylesheet" href="css/style.css?v=4">
+  <link rel="stylesheet" href="css/style.css?v=5">
   <!-- Apply your saved light/dark choice straight away, so the page doesn't flash white -->
   <script>
     try { if (localStorage.getItem("studyTrackerTheme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}
@@ -41,6 +48,8 @@
       </form>
       <p class="login-note" id="loginNote"></p>
       <button type="button" class="link-btn" id="forgotBtn">Forgot password?</button>
+      <!-- Install button (hidden when you are already using the installed app) -->
+      <button type="button" class="install-btn install-trigger" hidden>📲 Install as an app</button>
     </div>
   </div>
 
@@ -51,7 +60,7 @@
     <aside class="sidebar">
       <div class="brand">
         <img src="images/logo.svg" alt="Logo" class="logo">
-        <span class="brand-name">_userissams</span>
+        <span class="brand-name">Study Tracker</span>
       </div>
 
       <!-- Light / dark mode switch -->
@@ -93,7 +102,7 @@
       <header class="topline">
         <!-- "← Home" button: hidden on the Home page itself -->
         <button type="button" class="back-btn" id="backHome" hidden>← Home</button>
-        <span class="crumb-root">_userissams</span>
+        <span class="crumb-root">Study Tracker</span>
         <span class="crumb-sep">›</span>
         <span class="crumb" id="crumb">Home</span>
         <span class="semester">Semester 1 · 2026/2027</span>
@@ -107,6 +116,7 @@
         <p class="hero-date" id="homeDate"></p>
         <h2 class="hero-title"><span id="homeGreeting">Hello</span> <span class="wave" id="homeEmoji">👋</span></h2>
         <p class="hero-sub">What would you like to do today?</p>
+        <button type="button" class="install-btn install-trigger" hidden>📲 Install app on this phone</button>
       </div>
 
       <!-- One tile per page. data-go="..." says which page the tile opens.
@@ -341,6 +351,6 @@
   <!-- Small pop-up message, e.g. "Task added ✓" -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/app.js?v=4"></script>
+  <script src="js/app.js?v=5"></script>
 </body>
 </html>

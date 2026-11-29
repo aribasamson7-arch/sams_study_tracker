@@ -34,8 +34,35 @@
   --radius: 16px;
 }
 
-/* Always use the light (white) look, even if your device is in dark mode */
+/* Light mode is the default. */
 :root { color-scheme: light; }
+
+/* DARK MODE: when you press the moon button, JavaScript adds
+   data-theme="dark" to the <html> tag and these colours replace the light ones. */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f140e;
+  --sidebar: #121a11;
+  --card: #172016;
+  --soft: #1f2a1c;
+  --text: #e3ebdc;
+  --heading: #8fd36b;     /* brighter green so it is easy to read on dark */
+  --muted: #9fab95;
+  --line: #273423;
+  --primary: #8fd36b;     /* buttons become light green ... */
+  --primary-text: #0d1a0a;/* ... with dark text */
+  --active: #213319;
+  --chip: #2b4220;
+  --chip-text: #cfe9b3;
+  --danger: #ff8a7a;
+  --danger-bg: #3a1714;
+  --warning: #f4c46a;
+  --warning-bg: #3a2c10;
+  --success: #9fd67f;
+  --online-bg: #222a45;
+  --online-text: #b9c4f2;
+  --shadow: none;
+}
 
 /* Headings, titles and names are GREEN */
 h2, h3,
@@ -405,6 +432,143 @@ a.btn { text-decoration: none; display: inline-block; }
 .chat-form { display: flex; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--line); }
 .chat-form input { flex: 1; min-width: 0; }
 
+/* =========================================================
+   WELCOME + LOGIN SCREEN
+   ========================================================= */
+body.locked { overflow: hidden; }                 /* no scrolling behind the login screen */
+body.locked .chat-toggle, body.locked .chat-panel { display: none; }
+.app[hidden], .login-screen[hidden] { display: none; }
+
+.login-screen {
+  position: fixed;
+  inset: 0;                                        /* covers the whole screen */
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow-y: auto;
+  background:
+    radial-gradient(circle at 15% 20%, var(--chip) 0, transparent 35%),
+    radial-gradient(circle at 85% 80%, var(--active) 0, transparent 40%),
+    var(--bg);
+  z-index: 100;
+}
+.login-screen.leaving { animation: fadeOut 0.4s ease forwards; }
+
+.login-card {
+  width: 100%;
+  max-width: 400px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  box-shadow: 0 20px 60px rgba(20, 40, 10, 0.12);
+  padding: 32px 28px 24px;
+  text-align: center;
+  animation: popIn 0.5s ease;
+}
+.login-card.shake { animation: shake 0.4s ease; } /* wrong password */
+.login-logo { width: 56px; height: 56px; animation: float 3s ease-in-out infinite; }
+.login-clock { color: var(--muted); font-size: 0.85rem; margin-top: 12px; font-variant-numeric: tabular-nums; }
+.login-greeting { font-size: 1.9rem; font-weight: 700; color: var(--heading); letter-spacing: -0.02em; margin-top: 4px; }
+.wave { display: inline-block; animation: wave 1.6s ease-in-out infinite; transform-origin: 70% 70%; }
+.login-sub { color: var(--muted); margin: 6px 0 22px; }
+
+.login-form { display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.login-form label { font-size: 0.82rem; font-weight: 600; color: var(--text); margin-top: 6px; }
+.login-form input { width: 100%; flex: none; }
+.pass-row { display: flex; gap: 6px; }
+.pass-row input { flex: 1; min-width: 0; }
+.show-pass, .link-btn {
+  background: none;
+  border: none;
+  color: var(--heading);
+  font-family: var(--font);
+  font-weight: 600;
+  font-size: 0.85rem;
+  cursor: pointer;
+  padding: 0 8px;
+}
+.link-btn { margin-top: 10px; color: var(--muted); font-weight: 500; }
+.link-btn:hover, .show-pass:hover { text-decoration: underline; }
+.login-error { min-height: 1.2em; color: var(--danger); font-size: 0.85rem; }
+.login-btn { width: 100%; padding: 12px; font-size: 1rem; margin-top: 4px; }
+.login-note { color: var(--muted); font-size: 0.8rem; margin-top: 14px; }
+
+/* Theme button on the login screen (top-right corner) */
+.login-theme { position: fixed; top: 16px; right: 16px; z-index: 101; }
+
+/* =========================================================
+   LIVELY EXTRAS: animations, toast, confetti, theme button
+   ========================================================= */
+.section.active { animation: fadeUp 0.35s ease; }  /* each page fades in */
+
+.card, .class-item, .btn, .nav-btn { transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease; }
+.stat[data-go] { cursor: pointer; }
+.stat[data-go]:hover { transform: translateY(-3px); box-shadow: 0 8px 24px rgba(20, 40, 10, 0.10); }
+.btn:active { transform: scale(0.97); }
+
+/* The light / dark button */
+.theme-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 7px 12px;
+  font-family: var(--font);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.theme-btn:hover { border-color: var(--heading); }
+.sidebar .theme-btn { margin: 0 8px; align-self: flex-start; }
+
+/* Toast: the small message that pops up at the bottom */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translate(-50%, 20px);
+  background: var(--primary);
+  color: var(--primary-text);
+  padding: 10px 18px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  box-shadow: 0 8px 24px rgba(20, 40, 10, 0.25);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  z-index: 200;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* Confetti pieces (made by JavaScript when you finish a task) */
+.confetti {
+  position: fixed;
+  top: -12px;
+  width: 8px;
+  height: 14px;
+  border-radius: 2px;
+  z-index: 300;
+  pointer-events: none;
+  animation: fall linear forwards;
+}
+
+/* The animations used above */
+@keyframes fadeUp  { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes fadeOut { to { opacity: 0; visibility: hidden; } }
+@keyframes popIn   { from { opacity: 0; transform: scale(0.94) translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes float   { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes wave    { 0%, 60%, 100% { transform: rotate(0); } 10%, 30% { transform: rotate(16deg); } 20%, 40% { transform: rotate(-8deg); } }
+@keyframes shake   { 0%, 100% { transform: translateX(0); } 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
+@keyframes fall    { to { transform: translateY(105vh) rotate(720deg); } }
+
+/* If your device asks for less motion, switch the animations off */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
 /* ---------- Tablets ---------- */
 @media (max-width: 1100px) {
   .week { grid-template-columns: repeat(3, 1fr); }
@@ -442,4 +606,6 @@ a.btn { text-decoration: none; display: inline-block; }
   .timer-display { font-size: 3.5rem; }
   .chat-toggle { right: 16px; bottom: 16px; }
   .chat-panel { right: 16px; bottom: 82px; height: 70vh; }
+  .sidebar .theme-btn { margin: 0; }
+  .login-card { padding: 26px 20px 20px; }
 }

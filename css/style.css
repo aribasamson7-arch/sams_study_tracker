@@ -126,7 +126,7 @@ body {
   text-decoration: none;
   cursor: pointer;
 }
-.nav-btn:hover { background: var(--active); }
+.nav-btn:hover { background: var(--active); transform: translateX(3px); }   /* slides a little */
 .nav-btn.active { background: var(--active); color: var(--heading); font-weight: 600; }
 .icon {
   width: 18px; height: 18px; flex: none;
@@ -135,6 +135,14 @@ body {
   color: var(--muted);
 }
 .nav-btn.active .icon { color: var(--heading); }
+
+/* Each menu button has its own colour (style="--accent:..." in the HTML).
+   color-mix() makes a pale version of that colour for the background. */
+.nav-btn .icon { color: var(--accent, var(--muted)); }
+.nav-btn:hover { background: color-mix(in srgb, var(--accent, #16a34a) 12%, transparent); }
+.nav-btn.active { background: color-mix(in srgb, var(--accent, #16a34a) 16%, transparent); }
+.nav-btn.active .icon { color: var(--accent, var(--heading)); }
+.logout-btn:hover { color: var(--danger); }
 .nav-link .chip { margin-left: auto; }
 
 /* ---------- Sidebar: profile at the bottom ---------- */
@@ -156,7 +164,20 @@ body {
   border-bottom: 1px solid var(--line);
   font-size: 1rem;
 }
-.crumb-root { color: var(--muted); }
+.crumb-root { color: var(--muted); cursor: pointer; }
+.crumb-root:hover { color: var(--heading); }
+.back-btn {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-family: var(--font);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.back-btn:hover { border-color: var(--heading); color: var(--heading); }
+.back-btn[hidden] { display: none; }
 .crumb-sep { color: var(--muted); }
 .crumb { font-weight: 500; }
 .semester {
@@ -216,6 +237,12 @@ input, select {
   font-size: 0.95rem;
 }
 input:focus, select:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+/* Never let a box be wider than the screen. A dropdown is normally as wide as its
+   longest option (e.g. "CCS 115 – Introduction to Networks and Internet Technologies"). */
+input, select { max-width: 100%; min-width: 0; }
+.timer-card select { width: 100%; }
+/* Items in a grid may shrink below their content's width (otherwise a long dropdown stretches the grid) */
+.grid-2 > *, .week > *, .stats > *, .tiles > * { min-width: 0; }
 
 .btn {
   background: var(--primary);
@@ -569,43 +596,188 @@ body.locked .chat-toggle, body.locked .chat-panel { display: none; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
+/* =========================================================
+   HOME PAGE: greeting + colourful tiles
+   ========================================================= */
+.hero { margin-bottom: 24px; }
+.hero-date { color: var(--muted); font-size: 0.9rem; }
+.hero-title { font-size: 2.6rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; margin: 4px 0 6px; }
+.hero-sub { color: var(--muted); font-size: 1.05rem; }
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);   /* 3 columns: 9 tiles make a neat 3 x 3 grid */
+  gap: 16px;
+}
+.tile {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 20px;
+  min-height: 150px;
+  text-align: left;
+  text-decoration: none;
+  font-family: var(--font);
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  animation: popIn 0.45s ease both;
+  animation-delay: calc(var(--i, 0) * 60ms);    /* tiles appear one after another */
+}
+/* a soft coloured circle in the corner of each tile */
+.tile::before {
+  content: "";
+  position: absolute;
+  top: -40px;
+  right: -40px;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  transition: transform 0.3s ease;
+}
+.tile:hover {
+  transform: translateY(-5px);
+  border-color: var(--accent);
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.tile:hover::before { transform: scale(1.4); }
+.tile:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.tile-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  font-size: 1.5rem;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  margin-bottom: 6px;
+}
+.tile:hover .tile-icon { animation: wiggle 0.5s ease; }
+.tile-title { font-size: 1.1rem; font-weight: 700; color: var(--accent); position: relative; }
+.tile-info { font-size: 0.85rem; color: var(--muted); position: relative; }
+
+/* In dark mode, mix the tile colours with white so they are easier to read */
+html[data-theme="dark"] .tile-title,
+html[data-theme="dark"] .nav-btn .icon { color: color-mix(in srgb, var(--accent) 60%, white); }
+
+@keyframes wiggle { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-12deg) scale(1.1); } 75% { transform: rotate(10deg) scale(1.1); } }
+
 /* ---------- Tablets ---------- */
 @media (max-width: 1100px) {
   .week { grid-template-columns: repeat(3, 1fr); }
   .stats { grid-template-columns: 1fr 1fr; }
 }
 
-/* ---------- Phones: the sidebar becomes a menu across the top ---------- */
+/* ---------- Phones: slim top bar + app-style menu bar at the BOTTOM ---------- */
 @media (max-width: 760px) {
   .app { flex-direction: column; }
+
+  /* The sidebar becomes a slim bar at the top: logo on the left, theme button on the right */
   .sidebar {
+    position: sticky;            /* stays at the top when you scroll */
+    top: 0;
+    z-index: 40;
     width: 100%;
     height: auto;
-    position: static;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
     border-right: none;
     border-bottom: 1px solid var(--line);
-    padding: 14px 16px;
-    gap: 12px;
   }
   .brand { padding: 0; }
-  .nav { flex-direction: row; flex-wrap: wrap; gap: 6px; }
-  .nav-btn { width: auto; padding: 7px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 0.85rem; }
-  .nav-btn.active { background: var(--primary); color: var(--primary-text); border-color: var(--primary); }
-  .nav-btn.active .icon { color: var(--primary-text); }
-  .nav-link .chip { display: none; }
+  .brand-name { font-size: 1.15rem; }
   .profile { display: none; }
-  .topline { padding: 14px 16px; font-size: 0.9rem; white-space: nowrap; }
-  .semester { display: none; }
-  .container { padding: 22px 16px 32px; }
-  .footer { padding: 16px 16px 28px; }
+  .hide-phone { display: none; }
+
+  /* Theme button: just a round icon on phones */
+  .sidebar .theme-btn { margin: 0; width: 40px; height: 40px; padding: 0; justify-content: center; font-size: 1.1rem; }
+  .sidebar .theme-label { display: none; }
+
+  /* The menu: a bar fixed to the BOTTOM of the screen, like WhatsApp or Instagram */
+  .nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 45;
+    flex-direction: row;
+    justify-content: space-around;
+    gap: 0;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));   /* room for the phone's home bar */
+    background: var(--card);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -6px 20px rgba(20, 40, 10, 0.08);
+  }
+  .nav-extra { display: none; }   /* Dashboard, Units, eLearning, WhatsApp, Log out: on the Home tiles instead */
+
+  /* Each button: icon on top, small word underneath */
+  .nav-btn {
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    width: auto;
+    padding: 4px 2px;
+    border-radius: 14px;
+    font-size: 0.7rem;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--muted);
+  }
+  .nav-btn:hover { background: none; transform: none; }
+  .nav-btn .icon { width: 50px; height: 30px; padding: 4px 13px; border-radius: 999px; transition: background 0.2s ease; }
+
+  /* The page you are on: its icon sits in a coloured pill and bounces */
+  .nav-btn.active { background: none; color: var(--accent); font-weight: 700; }
+  .nav-btn.active .icon {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--accent);
+    animation: bounce 0.35s ease;
+  }
+  .nav-btn:active .icon { transform: scale(0.9); }
+  html[data-theme="dark"] .nav-btn.active { color: color-mix(in srgb, var(--accent) 60%, white); }
+
+  /* Leave space at the bottom so the bar never covers the page */
+  .main { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+
+  /* Top line: just the back button and the page name */
+  .topline { padding: 12px 16px; font-size: 0.95rem; white-space: nowrap; }
+  .crumb-root, .crumb-sep, .semester { display: none; }
+  .crumb { font-weight: 700; }
+
+  /* Chat button, chat window and pop-up messages sit ABOVE the bottom bar */
+  .chat-toggle { right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); width: 52px; height: 52px; }
+  .chat-panel { right: 12px; left: 12px; width: auto; max-width: none; bottom: calc(146px + env(safe-area-inset-bottom)); height: 60vh; }
+  .toast { bottom: calc(90px + env(safe-area-inset-bottom)); }
+
+  /* Home page and other pages */
+  .hero-title { font-size: 2rem; }
+  .tiles { grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tile { min-height: 130px; padding: 16px; }
+  #logoutTile { grid-column: span 2; min-height: auto; }   /* full width on phones */
+  .container { padding: 20px 16px 28px; }
+  .footer { padding: 16px 16px 24px; }
+  .footer p { padding-right: 64px; }   /* leave room for the round chat button */
   .section > h2 { font-size: 1.6rem; }
   .grid-2, .week { grid-template-columns: 1fr; }
   .stat-num { font-size: 1.8rem; }
   .table { font-size: 0.85rem; }
-  .table th, .table td { padding: 10px 6px; }
+  .table th, .table td { padding: 10px 4px; }
+  .table input { width: 58px; padding: 6px; }
+  .card:has(> .table) { overflow-x: auto; padding: 14px; }   /* a wide table scrolls inside its card */
   .timer-display { font-size: 3.5rem; }
-  .chat-toggle { right: 16px; bottom: 16px; }
-  .chat-panel { right: 16px; bottom: 82px; height: 70vh; }
-  .sidebar .theme-btn { margin: 0; }
   .login-card { padding: 26px 20px 20px; }
 }
+
+@keyframes bounce { 0% { transform: scale(0.8); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }

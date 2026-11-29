@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>My Study Tracker</title>
+  <title>samsstudytracker</title>
   <link rel="icon" href="images/logo.svg" type="image/svg+xml">
   <!-- Font from Google Fonts (Instrument Sans) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -20,7 +20,7 @@
     <aside class="sidebar">
       <div class="brand">
         <img src="images/logo.svg" alt="Logo" class="logo">
-        <span class="brand-name">Study Tracker</span>
+        <span class="brand-name">_userissams</span>
       </div>
 
       <!-- Navigation: each button shows one section. The <svg> is a small icon. -->
@@ -33,7 +33,7 @@
         <button class="nav-btn" data-section="grades"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Grades</span></button>
         <!-- A normal link (not a button): opens Maseno eLearning in a new tab -->
         <a class="nav-btn nav-link" href="https://elearning.maseno.ac.ke/?redirect=0" target="_blank" rel="noopener"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span>eLearning</span><span class="chip">↗</span></a>
-        <!-- WhatsApp link: replace the address with YOUR link (see GUIDE.md, part 10).
+        <!-- WhatsApp link: replace the address in href="..." with YOUR link.
              Class group: https://chat.whatsapp.com/XXXXXXXX   Your number: https://wa.me/2547XXXXXXXX -->
         <a class="nav-btn nav-link" id="whatsappLink" href="https://chat.whatsapp.com/YOUR-GROUP-LINK" target="_blank" rel="noopener"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 .8a4 4 0 0 1-1.8-1.8l.8-1-1-2z"/></svg><span>WhatsApp</span><span class="chip">↗</span></a>
       </nav>
@@ -43,7 +43,7 @@
         <div class="avatar">CS</div>
         <div>
           <div class="profile-name">BSc Computer Science</div>
-          <div class="profile-sub">Year 1 · Maseno University</div>
+           <div class="profile-sub">Year 1 · Maseno University</div>
         </div>
       </div>
     </aside>
@@ -120,9 +120,30 @@
     <!-- ===== TIMETABLE ===== -->
     <section id="timetable" class="section">
       <h2>Weekly timetable</h2>
-      <p class="hint">Semester 1, 2026/2027. To change a class, edit the <code>timetable</code> list in js/app.js (part 7b).</p>
-      <!-- JavaScript puts one card per day (Monday to Friday) in here -->
+      <p class="hint">Semester 1, 2026/2027. Classes changed? Add, edit (✎) or delete (✕) them here. Changes are saved in this browser.</p>
+
+      <!-- Form to add a class, or edit one (JavaScript switches between the two) -->
+      <form class="card form" id="classForm">
+        <h3 class="form-title" id="formTitle">Add a class</h3>
+        <select id="ttDay" required>
+          <option>Monday</option>
+          <option>Tuesday</option>
+          <option>Wednesday</option>
+          <option>Thursday</option>
+          <option>Friday</option>
+          <option>Saturday</option>
+        </select>
+        <select id="ttUnit" required></select>
+        <input type="text" id="ttRoom" placeholder="Venue (e.g. TB2, LAB 5, Online)" required>
+        <label class="time-field">Start <input type="time" id="ttStart" required></label>
+        <label class="time-field">End <input type="time" id="ttEnd" required></label>
+        <button type="submit" class="btn" id="ttSubmit">Add class</button>
+        <button type="button" class="btn ghost" id="ttCancel" hidden>Cancel</button>
+      </form>
+
+      <!-- JavaScript puts one card per day in here -->
       <div class="week" id="weekGrid"></div>
+      <p class="hint"><button type="button" class="btn small ghost" id="ttRestore">Restore original timetable</button></p>
     </section>
 
     <!-- ===== TASKS ===== -->

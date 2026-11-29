@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Study Tracker</title>
+  <link rel="icon" href="images/logo.svg" type="image/svg+xml">
+  <!-- Font from Google Fonts (Instrument Sans) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <!-- The whole app: a sidebar on the left, the main area on the right -->
+  <div class="app">
+
+    <!-- ===== SIDEBAR ===== -->
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="images/logo.svg" alt="Logo" class="logo">
+        <span class="brand-name">Study Tracker</span>
+      </div>
+
+      <!-- Navigation: each button shows one section. The <svg> is a small icon. -->
+      <nav class="nav">
+        <button class="nav-btn active" data-section="dashboard"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg><span>Dashboard</span></button>
+        <button class="nav-btn" data-section="units"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5"/></svg><span>Units</span></button>
+        <button class="nav-btn" data-section="timetable"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Timetable</span></button>
+        <button class="nav-btn" data-section="tasks"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l2 2 3-3M4 13l2 2 3-3M12 7h8M12 14h8M12 20h8"/></svg><span>Tasks</span></button>
+        <button class="nav-btn" data-section="timer"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Study Timer</span></button>
+        <button class="nav-btn" data-section="grades"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Grades</span></button>
+        <!-- A normal link (not a button): opens Maseno eLearning in a new tab -->
+        <a class="nav-btn nav-link" href="https://elearning.maseno.ac.ke/?redirect=0" target="_blank" rel="noopener"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span>eLearning</span><span class="chip">↗</span></a>
+        <!-- WhatsApp link: replace the address with YOUR link (see GUIDE.md, part 10).
+             Class group: https://chat.whatsapp.com/XXXXXXXX   Your number: https://wa.me/2547XXXXXXXX -->
+        <a class="nav-btn nav-link" id="whatsappLink" href="https://chat.whatsapp.com/YOUR-GROUP-LINK" target="_blank" rel="noopener"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 .8a4 4 0 0 1-1.8-1.8l.8-1-1-2z"/></svg><span>WhatsApp</span><span class="chip">↗</span></a>
+      </nav>
+
+      <!-- Bottom of the sidebar: who this tracker is for -->
+      <div class="profile">
+        <div class="avatar">CS</div>
+        <div>
+          <div class="profile-name">BSc Computer Science</div>
+          <div class="profile-sub">Year 1 · Maseno University</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ===== MAIN AREA ===== -->
+    <div class="main">
+      <!-- Top line: "Study Tracker > Dashboard" (JavaScript changes the last word) -->
+      <header class="topline">
+        <span class="crumb-root">Study Tracker</span>
+        <span class="crumb-sep">›</span>
+        <span class="crumb" id="crumb">Dashboard</span>
+        <span class="semester">Semester 1 · 2026/2027</span>
+      </header>
+
+  <main class="container">
+
+    <!-- ===== DASHBOARD ===== -->
+    <section id="dashboard" class="section active">
+      <h2 id="greeting">Welcome back!</h2>
+      <p class="quote" id="quote"></p>
+
+      <div class="stats">
+        <div class="card stat"><span class="stat-num" id="statUnits">0</span><span class="stat-label">Units this semester</span></div>
+        <div class="card stat"><span class="stat-num" id="statTasks">0</span><span class="stat-label">Pending tasks</span></div>
+        <div class="card stat"><span class="stat-num" id="statHours">0</span><span class="stat-label">Hours studied (last 7 days)</span></div>
+        <div class="card stat"><span class="stat-num" id="statAvg">–</span><span class="stat-label" id="statClass">Average mark</span></div>
+      </div>
+
+      <!-- Today's classes (filled in by JavaScript from the timetable) -->
+      <div class="card">
+        <h3 id="todayTitle">Today's classes</h3>
+        <div id="todayClasses"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Upcoming deadlines</h3>
+          <ul class="list" id="upcomingList"></ul>
+        </div>
+        <div class="card">
+          <h3>Study time per unit (last 7 days)</h3>
+          <div id="hoursChart"></div>
+        </div>
+      </div>
+
+      <!-- Quick link to the university eLearning portal -->
+      <div class="card quick-link">
+        <div>
+          <h3>Maseno eLearning</h3>
+          <p class="hint">Lecture notes, CAT announcements and updates for your registered units.</p>
+        </div>
+        <a class="btn" href="https://elearning.maseno.ac.ke/?redirect=0" target="_blank" rel="noopener">Open eLearning ↗</a>
+      </div>
+    </section>
+
+    <!-- ===== UNITS ===== -->
+    <section id="units" class="section">
+      <h2>My units</h2>
+      <form class="card form" id="unitForm">
+        <input type="text" id="unitCode" placeholder="Unit code (e.g. CCS 101)" required>
+        <input type="text" id="unitName" placeholder="Unit name" required>
+        <input type="number" id="unitCredits" placeholder="Credit hours" min="1" max="10" value="3" required>
+        <input type="text" id="unitLecturer" placeholder="Lecturer (optional)">
+        <button type="submit" class="btn">Add unit</button>
+      </form>
+      <div class="card">
+        <table class="table">
+          <thead><tr><th>Code</th><th>Name</th><th>Credits</th><th>Lecturer</th><th></th></tr></thead>
+          <tbody id="unitTable"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ===== TIMETABLE ===== -->
+    <section id="timetable" class="section">
+      <h2>Weekly timetable</h2>
+      <p class="hint">Semester 1, 2026/2027. To change a class, edit the <code>timetable</code> list in js/app.js (part 7b).</p>
+      <!-- JavaScript puts one card per day (Monday to Friday) in here -->
+      <div class="week" id="weekGrid"></div>
+    </section>
+
+    <!-- ===== TASKS ===== -->
+    <section id="tasks" class="section">
+      <h2>Assignments, CATs &amp; exams</h2>
+      <form class="card form" id="taskForm">
+        <input type="text" id="taskTitle" placeholder="What is it? (e.g. Assignment 1)" required>
+        <select id="taskUnit" class="unit-select"></select>
+        <select id="taskType">
+          <option>Assignment</option>
+          <option>CAT</option>
+          <option>Exam</option>
+          <option>Lab / Practical</option>
+          <option>Reading</option>
+        </select>
+        <input type="date" id="taskDue" required>
+        <button type="submit" class="btn">Add task</button>
+      </form>
+      <div class="filters">
+        <label><input type="checkbox" id="showDone"> Show completed</label>
+      </div>
+      <ul class="list card" id="taskList"></ul>
+    </section>
+
+    <!-- ===== STUDY TIMER ===== -->
+    <section id="timer" class="section">
+      <h2>Study timer</h2>
+      <div class="grid-2">
+        <div class="card timer-card">
+          <select id="timerUnit" class="unit-select"></select>
+          <div class="timer-display" id="timerDisplay">25:00</div>
+          <div class="timer-presets">
+            <button class="btn small ghost" data-min="25">25 min</button>
+            <button class="btn small ghost" data-min="45">45 min</button>
+            <button class="btn small ghost" data-min="60">60 min</button>
+          </div>
+          <div class="timer-controls">
+            <button class="btn" id="timerStart">Start</button>
+            <button class="btn ghost" id="timerReset">Reset</button>
+          </div>
+          <p class="hint">When the timer finishes, the session is saved automatically.</p>
+        </div>
+
+        <div class="card">
+          <h3>Log a session manually</h3>
+          <form class="form" id="logForm">
+            <select id="logUnit" class="unit-select"></select>
+            <input type="number" id="logMinutes" placeholder="Minutes" min="1" required>
+            <input type="date" id="logDate" required>
+            <button type="submit" class="btn">Save session</button>
+          </form>
+          <h3>Recent sessions</h3>
+          <ul class="list" id="sessionList"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== GRADES ===== -->
+    <section id="grades" class="section">
+      <h2>My grades</h2>
+      <p class="hint">Enter your CAT mark (out of 30) and exam mark (out of 70). Check your student handbook in case your department uses different weights.</p>
+      <div class="card">
+        <table class="table">
+          <thead><tr><th>Unit</th><th>CAT /30</th><th>Exam /70</th><th>Total</th><th>Grade</th></tr></thead>
+          <tbody id="gradeTable"></tbody>
+        </table>
+      </div>
+      <div class="card summary" id="gradeSummary"></div>
+    </section>
+
+  </main>
+
+  <!-- ===== FOOTER: backup tools ===== -->
+  <footer class="footer">
+    <button class="btn small ghost" id="exportBtn">Export backup</button>
+    <label class="btn small ghost">Import backup<input type="file" id="importFile" accept=".json" hidden></label>
+    <button class="btn small danger" id="resetBtn">Reset everything</button>
+    <p>Your data is saved in this browser only. Export a backup now and then.</p>
+  </footer>
+    </div><!-- end of .main -->
+  </div><!-- end of .app -->
+
+  <!-- ===== FLOATING STUDY ASSISTANT (chat) ===== -->
+  <!-- The round button in the bottom-right corner -->
+  <button class="chat-toggle" id="chatToggle" aria-label="Open study assistant">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg>
+  </button>
+
+  <!-- The chat window (hidden until you click the button) -->
+  <div class="chat-panel" id="chatPanel" hidden>
+    <div class="chat-head">
+      <div>
+        <div class="chat-title">Study Assistant</div>
+        <div class="chat-sub">Ask about your classes, tasks and grades</div>
+      </div>
+      <button class="icon-btn" id="chatClose" aria-label="Close">✕</button>
+    </div>
+    <div class="chat-messages" id="chatMessages"></div>
+    <!-- Quick question buttons -->
+    <div class="chat-suggestions">
+      <button class="chip-btn" data-q="What is my next class?">Next class</button>
+      <button class="chip-btn" data-q="What is due?">What's due?</button>
+      <button class="chip-btn" data-q="What is my average?">My average</button>
+      <button class="chip-btn" data-q="Give me a study tip">Study tip</button>
+    </div>
+    <form class="chat-form" id="chatForm">
+      <input type="text" id="chatInput" placeholder="Type a question..." autocomplete="off">
+      <button type="submit" class="btn">Send</button>
+    </form>
+  </div>
+
+  <script src="js/app.js"></script>
+</body>
+</html>

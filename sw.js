@@ -12,7 +12,7 @@
    ========================================================= */
 
 // Change this name when you want to throw away all old saved copies.
-const CACHE_NAME = "study-tracker-v1";
+const CACHE_NAME = "study-tracker-v2";
 
 // The files the app needs. They are saved when the app is installed.
 const APP_FILES = [
@@ -68,5 +68,18 @@ self.addEventListener("fetch", function (event) {
           return saved || caches.match("./index.html");
         });
       })
+  );
+});
+
+// 4. NOTIFICATION CLICK: tapping a reminder opens the app
+self.addEventListener("notificationclick", function (event) {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (windows) {
+      for (const w of windows) {
+        if ("focus" in w) return w.focus();      // the app is already open: bring it to the front
+      }
+      return self.clients.openWindow("./");       // otherwise open it
+    })
   );
 });

@@ -1,0 +1,72 @@
+/* =========================================================
+   SERVICE WORKER (sw.js)
+   A small helper script that the browser runs in the
+   background. It saves a copy of the app's files on your
+   phone, so the installed app opens fast and also works
+   with no internet.
+
+   How it works ("network first"):
+   - When you are online, it always gets the NEWEST files
+     from GitHub and saves a copy.
+   - When you are offline, it uses the saved copy.
+   ========================================================= */
+
+// Change this name when you want to throw away all old saved copies.
+const CACHE_NAME = "study-tracker-v1";
+
+// The files the app needs. They are saved when the app is installed.
+const APP_FILES = [
+  "./",
+  "./index.html",
+  "./css/style.css",
+  "./js/app.js",
+  "./manifest.webmanifest",
+  "./images/logo.svg",
+  "./images/icon-192.png",
+  "./images/icon-512.png"
+];
+
+// 1. INSTALL: save the app files
+self.addEventListener("install", function (event) {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then(function (cache) {
+      return cache.addAll(APP_FILES);
+    })
+  );
+  self.skipWaiting();   // start using this new version straight away
+});
+
+// 2. ACTIVATE: delete saved copies from older versions
+self.addEventListener("activate", function (event) {
+  event.waitUntil(
+    caches.keys().then(function (names) {
+      return Promise.all(names.map(function (name) {
+        if (name !== CACHE_NAME) return caches.delete(name);
+      }));
+    })
+  );
+  self.clients.claim();
+});
+
+// 3. FETCH: every time the app asks for a file
+self.addEventListener("fetch", function (event) {
+  const request = event.request;
+  // only handle normal "get" requests for OUR files (not eLearning, WhatsApp or Google Fonts)
+  if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
+
+  event.respondWith(
+    fetch(request)
+      .then(function (response) {
+        // online: save a fresh copy, then use it
+        const copy = response.clone();
+        caches.open(CACHE_NAME).then(function (cache) { cache.put(request, copy); });
+        return response;
+      })
+      .catch(function () {
+        // offline: use the saved copy ("ignoreSearch" makes style.css?v=5 match style.css)
+        return caches.match(request, { ignoreSearch: true }).then(function (saved) {
+          return saved || caches.match("./index.html");
+        });
+      })
+  );
+});

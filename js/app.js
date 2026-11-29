@@ -15,7 +15,7 @@
      6. Study timer & sessions
      7. Grades
     7b. Timetable
-     8. Dashboard
+     8. Dashboard (+ 8b. Home page)
      9. Backup (export / import / reset)
     10. Study Assistant (floating chat)
     11. Welcome screen & login
@@ -160,6 +160,9 @@ function setupNavigation() {
 
       // update the top line, e.g. "Study Tracker > Timetable"
       $("crumb").textContent = button.textContent.trim();
+      // show "← Home" on every page except Home itself
+      $("backHome").hidden = button.dataset.section === "home";
+      window.scrollTo(0, 0);
 
       renderAll(); // refresh so numbers are up to date
     });
@@ -698,9 +701,6 @@ const quotes = [
 ];
 
 function renderDashboard() {
-  // greeting depends on the time of day (see welcomeMessage in part 11)
-  $("greeting").textContent = welcomeMessage().text;
-
   // a different quote each day
   const dayNumber = Math.floor(Date.now() / 86400000);
   $("quote").textContent = "“" + quotes[dayNumber % quotes.length] + "”";
@@ -755,6 +755,61 @@ function renderDashboard() {
     });
     $("hoursChart").innerHTML = bars;
   }
+}
+
+
+/* ---------------------------------------------------------
+   8b. HOME PAGE
+   The first page after you log in: a greeting and one tile
+   for every page. Each tile shows a small live hint.
+   --------------------------------------------------------- */
+function renderHome() {
+  const welcome = welcomeMessage();
+  $("homeGreeting").textContent = welcome.text;
+  $("homeEmoji").textContent = welcome.emoji;
+  $("homeDate").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+  // Units
+  $("tileUnits").textContent = data.units.length + " units this semester";
+
+  // Timetable: the next class
+  const next = findNextClass();
+  $("tileTimetable").textContent = next
+    ? "Next: " + next.cls.unit + " · " + (next.when === "today" ? "today" : next.when.replace("on ", "")) + " " + formatTime(next.cls.start)
+    : "Add your classes";
+
+  // Tasks: how many are pending and how many are due within 3 days
+  const pending = data.tasks.filter(function (t) { return !t.done; });
+  const soon = pending.filter(function (t) { return daysUntil(t.due) <= 3; });
+  $("tileTasks").textContent = pending.length === 0
+    ? "All done 🎉"
+    : pending.length + " pending" + (soon.length ? " · " + soon.length + " due soon" : "");
+
+  // Study timer: hours in the last 7 days
+  let minutes = 0;
+  data.sessions.forEach(function (s) {
+    const d = daysUntil(s.date);
+    if (d <= 0 && d > -7) minutes += s.minutes;
+  });
+  $("tileTimer").textContent = (minutes / 60).toFixed(1) + " h studied this week";
+
+  // Grades: the average
+  const avg = calculateAverage();
+  $("tileGrades").textContent = avg === null ? "Add your marks" : "Average " + avg.toFixed(0) + "% (" + letterGrade(avg) + ")";
+}
+
+function setupHome() {
+  // give each tile a number so they pop in one after another (see .tile in CSS)
+  document.querySelectorAll(".tile").forEach(function (tile, i) {
+    tile.style.setProperty("--i", i);
+  });
+
+  // the WhatsApp tile uses the same address as the sidebar link
+  $("whatsappTile").href = $("whatsappLink").href;
+
+  // "← Home" button and the "Study Tracker" text in the top line both go Home
+  $("backHome").addEventListener("click", function () { goTo("home"); });
+  document.querySelector(".crumb-root").addEventListener("click", function () { goTo("home"); });
 }
 
 
@@ -1138,11 +1193,14 @@ function setupLogin() {
   });
 }
 
+function logout() {
+  try { sessionStorage.removeItem(SESSION_KEY); } catch (error) {}
+  location.reload();   // reload the page: the welcome screen appears again
+}
+
 function setupLogout() {
-  $("logoutBtn").addEventListener("click", function () {
-    try { sessionStorage.removeItem(SESSION_KEY); } catch (error) {}
-    location.reload();   // reload the page: the welcome screen appears again
-  });
+  $("logoutBtn").addEventListener("click", logout);   // the menu button
+  $("logoutTile").addEventListener("click", logout);  // the tile on the Home page
 }
 
 
@@ -1162,7 +1220,11 @@ function setTheme(theme) {
   try { localStorage.setItem("studyTrackerTheme", theme); } catch (error) {}
   // every theme button shows what it will switch TO
   document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
-    button.textContent = theme === "dark" ? "☀️ Light" : "🌙 Dark";
+    // the icon and the word are in separate <span>s so phones can show just the icon
+    button.innerHTML = theme === "dark"
+      ? '<span class="theme-icon">☀️</span><span class="theme-label">Light</span>'
+      : '<span class="theme-icon">🌙</span><span class="theme-label">Dark</span>';
+    button.title = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
   });
 }
 
@@ -1202,7 +1264,7 @@ function confetti() {
   }
 }
 
-// --- Clicking a stat card on the Dashboard opens its page ---
+// --- Clicking a Home tile or a Dashboard stat card (anything with data-go) opens its page ---
 function goTo(section) {
   document.querySelector('button.nav-btn[data-section="' + section + '"]').click();
 }
@@ -1227,6 +1289,7 @@ function renderAll() {
   renderTimetable();
   renderTodayClasses();
   renderDashboard();
+  renderHome();
 }
 
 // Redraw the timetable every minute so "Now" and faded classes stay correct
@@ -1246,6 +1309,7 @@ setupChat();
 setupTheme();
 setupStatCards();
 setupLogout();
+setupHome();
 $("taskDue").value = todayString();
 renderAll();
 setupLogin();   // shows the welcome screen (or goes straight in if already logged in)

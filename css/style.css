@@ -691,6 +691,14 @@ html[data-theme="dark"] .nav-btn .icon { color: color-mix(in srgb, var(--accent)
 .login-card .install-btn { width: 100%; justify-content: center; background: var(--chip); color: var(--chip-text); animation: none; }
 @keyframes glow { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 40%, transparent); } 50% { box-shadow: 0 0 0 8px transparent; } }
 
+/* ---------- Reminders button on the Home page ---------- */
+.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+.hero-actions .install-btn { margin-top: 0; }
+.remind-btn { background: #ea580c; color: #ffffff; animation: none; }
+.remind-status { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; font-weight: 600; color: var(--heading); }
+.remind-status[hidden], .remind-btn[hidden] { display: none; }
+.remind-status .link-btn { margin-top: 0; color: var(--heading); }
+
 /* ---------- Tablets ---------- */
 @media (max-width: 1100px) {
   .week { grid-template-columns: repeat(3, 1fr); }

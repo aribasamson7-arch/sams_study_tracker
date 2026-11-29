@@ -21,7 +21,8 @@
     11. Welcome screen & login
     12. Lively extras (dark mode, pop-up messages, confetti)
     13. Install as an app (PWA)
-    14. Start the app
+    14. Reminders (phone notifications, bro-code style 😂)
+    15. Start the app
    ========================================================= */
 
 
@@ -1338,7 +1339,209 @@ function setupInstall() {
 
 
 /* ---------------------------------------------------------
-   14. START THE APP
+   14. REMINDERS (phone notifications)
+   - 30 minutes before every class
+   - on the day before, and the day of, a CAT / exam / assignment
+   - when something is overdue (once a day)
+   The app checks every minute while it is open or running in
+   the background. Edit the messages below as you like!
+   {unit} {time} {room} {mins} {task} are filled in for you.
+   --------------------------------------------------------- */
+const REMIND_KEY = "studyTrackerReminders";    // "on" when reminders are turned on
+const NOTIFIED_KEY = "studyTrackerNotified";   // remembers which reminders were already sent
+
+const broMessages = {
+  // any class
+  classSoon: [
+    "Yo bro 😂 {unit} starts at {time} in {room}. That's {mins} mins! Get your lazy ass up and MOVE 🏃‍♂️💨",
+    "Msee wake the fuckin' up 😤 {unit} in {mins} mins ({time}, {room}). Lecturer ain't waiting for you!",
+    "Buda, {unit} ni saa {time} pale {room} 📍 Stop scrolling TikTok and go 😂",
+    "Damn bro ⏰ {unit} at {time} in {room}. Brush your teeth, you still smell like yesterday 😂"
+  ],
+  // classes before 9am
+  earlyClass: [
+    "Bro I KNOW it's early 😩 but {unit} starts {time} in {room}. Wake the hell up, {mins} mins left!!",
+    "RISE AND GRIND msee ☀️ {unit} at {time} in {room}. Blanket won't give you a degree 😂",
+    "Oya oya get up!! 🛏️❌ {unit} at {time}, {room}. If you snooze one more time, I'm telling your mum 😂"
+  ],
+  // classes from 4pm
+  eveningClass: [
+    "Evening class bro 🌆 {unit} at {time} in {room}. Leave the plot NOW, no excuses 😂",
+    "Maze, the day ain't over 😂 {unit} at {time} in {room}. Drop the PS controller and go 🎮❌",
+    "Yo! {unit} in {mins} mins ({time}, {room}). Supper can wait, your GPA can't 😂🍛"
+  ],
+  catToday: [
+    "🚨 CAT ALERT 🚨 {task} ({unit}) is TODAY bro. Hope you read something 😂📚",
+    "Msee it's D-DAY 💀 {task} for {unit} is TODAY. Pens ready, brain on, let's GOOO 🔥"
+  ],
+  catTomorrow: [
+    "Bro {task} ({unit}) is TOMORROW 😳 Open those notes tonight or cry tomorrow 😭",
+    "Heads up buda 📢 {task} for {unit} is tomorrow. No Netflix tonight, deal? 😂"
+  ],
+  assignmentToday: [
+    "Yo! {task} ({unit}) is due TODAY. Submit that thing before the lecturer roasts you 🔥",
+    "Damn bro ⏳ {task} for {unit} is due TODAY. Finish it, don't copy-paste from your friend 😂"
+  ],
+  assignmentTomorrow: [
+    "Bro {task} ({unit}) is due TOMORROW. Don't be that guy submitting at 11:59pm 😂",
+    "Msee, {task} for {unit} is due tomorrow 📄 Start NOW, future you will thank you 🙏"
+  ],
+  overdue: [
+    "Damn bro 💀 {task} ({unit}) is OVERDUE. Go beg the lecturer 😂🙏",
+    "Ayaya 😬 {task} for {unit} is late. Submit it ASAP before it becomes a ZERO!"
+  ]
+};
+
+// pick a random message from a list
+function pick(list) {
+  return list[Math.floor(Math.random() * list.length)];
+}
+
+// put the real details into a message: "{unit}" -> "CCS 121"
+function fillIn(text, values) {
+  return text.replace(/\{(\w+)\}/g, function (match, key) {
+    return values[key] !== undefined ? values[key] : match;
+  });
+}
+
+// "08:30" -> 510 (minutes since midnight), easy to subtract
+function minutesOfDay(time) {
+  const parts = time.split(":");
+  return Number(parts[0]) * 60 + Number(parts[1]);
+}
+
+function remindersOn() {
+  try { return localStorage.getItem(REMIND_KEY) === "on"; } catch (error) { return false; }
+}
+
+// remember which reminders were sent, so each one comes only ONCE
+function alreadySent(key) {
+  try { return key in JSON.parse(localStorage.getItem(NOTIFIED_KEY) || "{}"); } catch (error) { return false; }
+}
+function markSent(key) {
+  try {
+    const sent = JSON.parse(localStorage.getItem(NOTIFIED_KEY) || "{}");
+    sent[key] = todayString();
+    // forget reminders older than 3 days, so the list doesn't grow forever
+    Object.keys(sent).forEach(function (k) { if (daysUntil(sent[k]) < -3) delete sent[k]; });
+    localStorage.setItem(NOTIFIED_KEY, JSON.stringify(sent));
+  } catch (error) {}
+}
+
+// Show a notification on the phone (and a pop-up message inside the app)
+async function sendNotification(title, body) {
+  toast(title);
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const options = {
+    body: body,
+    icon: "images/icon-192.png",
+    badge: "images/icon-192.png",
+    vibrate: [200, 100, 200, 100, 300],   // buzz buzz buzzzz
+    tag: title                            // the same reminder twice replaces itself instead of stacking
+  };
+  try {
+    // phones need the service worker to show notifications
+    const registration = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (registration) {
+      await registration.showNotification(title, options);
+      return;
+    }
+  } catch (error) {}
+  try { new Notification(title, options); } catch (error) {}   // laptops can show them directly
+}
+
+// Runs every minute: is anything coming up?
+function checkReminders() {
+  if (!remindersOn() || !data) return;
+  const now = new Date();
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const today = todayString();
+
+  // 1. Classes starting in the next 30 minutes
+  classesOn(todayName()).forEach(function (c) {
+    const minsLeft = minutesOfDay(c.start) - nowMinutes;
+    if (minsLeft <= 0 || minsLeft > 30) return;
+    const key = "class:" + c.id + ":" + today;
+    if (alreadySent(key)) return;
+    markSent(key);
+    const hour = Number(c.start.split(":")[0]);
+    const list = hour < 9 ? broMessages.earlyClass : hour >= 16 ? broMessages.eveningClass : broMessages.classSoon;
+    sendNotification(
+      "⏰ " + c.unit + " in " + minsLeft + " min · " + formatTime(c.start),
+      fillIn(pick(list), { unit: c.unit, time: formatTime(c.start), room: c.room, mins: minsLeft })
+    );
+  });
+
+  // 2. CATs, exams and assignments (from 7am, not in the middle of the night 😂)
+  if (now.getHours() < 7) return;
+  data.tasks.filter(function (t) { return !t.done; }).forEach(function (t) {
+    const days = daysUntil(t.due);
+    const isCat = /cat|exam/i.test(t.type);
+    let list, when;
+    if (days === 0)      { list = isCat ? broMessages.catToday : broMessages.assignmentToday; when = "TODAY"; }
+    else if (days === 1) { list = isCat ? broMessages.catTomorrow : broMessages.assignmentTomorrow; when = "tomorrow"; }
+    else if (days < 0)   { list = broMessages.overdue; when = "OVERDUE"; }
+    else return;          // more than a day away: no reminder yet
+    const key = "task:" + t.id + ":" + when + ":" + today;
+    if (alreadySent(key)) return;
+    markSent(key);
+    sendNotification(
+      (isCat ? "📝 " : "📚 ") + t.title + " · " + when,
+      fillIn(pick(list), { task: t.title, unit: unitCode(t.unitId) })
+    );
+  });
+}
+
+function showReminderState() {
+  const on = remindersOn() && "Notification" in window && Notification.permission === "granted";
+  $("remindOn").hidden = on;
+  $("remindStatus").hidden = !on;
+}
+
+function setupReminders() {
+  // "Turn on reminders": the phone asks "Allow notifications?"
+  $("remindOn").addEventListener("click", async function () {
+    if (!("Notification" in window)) {
+      alert("This browser can't show notifications. On iPhone, install the app first (Share → Add to Home Screen), then open it from the home screen.");
+      return;
+    }
+    const answer = await Notification.requestPermission();
+    if (answer !== "granted") {
+      alert("Notifications are blocked 😢 To allow them: tap the 🔒 or ⋮ next to the address → Site settings → Notifications → Allow. Then press the button again.");
+      return;
+    }
+    try { localStorage.setItem(REMIND_KEY, "on"); } catch (error) {}
+    showReminderState();
+    sendNotification("🔔 Reminders are ON", "Aight bro, I got you 😎 I'll shout at you 30 mins before every class, and remind you about CATs and assignments. No more excuses 😂");
+    checkReminders();
+  });
+
+  // "Send a test": shows what a class reminder looks like
+  $("remindTest").addEventListener("click", function () {
+    const next = findNextClass();
+    const c = next ? next.cls : { unit: "CCS 121", start: "08:00", room: "LAB 1, 3, 4" };
+    sendNotification(
+      "⏰ TEST · " + c.unit + " at " + formatTime(c.start),
+      fillIn(pick(broMessages.classSoon), { unit: c.unit, time: formatTime(c.start), room: c.room, mins: 30 })
+    );
+  });
+
+  $("remindOff").addEventListener("click", function () {
+    try { localStorage.setItem(REMIND_KEY, "off"); } catch (error) {}
+    showReminderState();
+    toast("Reminders off. Don't blame me if you miss class 😂");
+  });
+
+  showReminderState();
+  checkReminders();
+  setInterval(checkReminders, 60 * 1000);   // check every minute
+  // also check straight away when you come back to the app
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) checkReminders(); });
+}
+
+
+/* ---------------------------------------------------------
+   15. START THE APP
    renderAll() redraws every part of the page from "data".
    We call it whenever something changes.
    --------------------------------------------------------- */
@@ -1373,6 +1576,7 @@ setupStatCards();
 setupLogout();
 setupHome();
 setupInstall();
+setupReminders();
 $("taskDue").value = todayString();
 renderAll();
 setupLogin();   // shows the welcome screen (or goes straight in if already logged in)

@@ -274,6 +274,25 @@ a.btn { text-decoration: none; display: inline-block; }
 .class-time { font-size: 0.75rem; color: var(--muted); }
 .class-item .meta { font-size: 0.8rem; color: var(--muted); margin-bottom: 6px; }
 .class-item .badge { display: inline-block; }
+/* Edit (✎) and delete (✕) buttons in the bottom-right corner of each class */
+.class-item { position: relative; }
+.class-actions { position: absolute; bottom: 8px; right: 6px; display: flex; }
+.class-actions .icon-btn { font-size: 0.85rem; padding: 2px 4px; }
+.icon-btn.edit:hover { color: var(--heading); }
+
+/* The add / edit class form */
+.form-title { width: 100%; margin-bottom: 2px !important; }
+.time-field {
+  flex: 1 1 140px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.time-field input { flex: 1; min-width: 0; }
+#weekGrid { margin-top: 4px; }
+
 .today-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
 .today-list .class-item { margin-bottom: 0; }
 

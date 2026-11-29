@@ -18,7 +18,9 @@
      8. Dashboard
      9. Backup (export / import / reset)
     10. Study Assistant (floating chat)
-    11. Start the app
+    11. Welcome screen & login
+    12. Lively extras (dark mode, pop-up messages, confetti)
+    13. Start the app
    ========================================================= */
 
 
@@ -76,7 +78,7 @@ function saveData() {
   }
 }
 
-// "data" holds everything: units, tasks, study sessions and the timetable.
+// "data" holds everything: units, tasks and study sessions.
 let data;
 
 
@@ -145,7 +147,7 @@ function fillUnitDropdowns() {
    Clicking a nav button moves the "active" class.
    --------------------------------------------------------- */
 function setupNavigation() {
-  const buttons = document.querySelectorAll("button.nav-btn"); // only buttons, not the eLearning link
+  const buttons = document.querySelectorAll("button.nav-btn[data-section]"); // only buttons that open a page
   buttons.forEach(function (button) {
     button.addEventListener("click", function () {
       // remove "active" from every button and every section
@@ -209,6 +211,7 @@ function setupUnitForm() {
     this.reset();               // clear the form
     $("unitCredits").value = 3;
     renderAll();
+    toast("Unit added ✓");
   });
 }
 
@@ -258,6 +261,10 @@ function toggleTask(id) {
   task.done = !task.done; // flip true <-> false
   saveData();
   renderAll();
+  if (task.done) {
+    confetti();
+    toast("Nice work! Task done 🎉");
+  }
 }
 
 function deleteTask(id) {
@@ -280,6 +287,7 @@ function setupTaskForm() {
     saveData();
     $("taskTitle").value = "";
     renderAll();
+    toast("Task added ✓");
   });
   $("showDone").addEventListener("change", renderTasks);
 }
@@ -381,6 +389,7 @@ function setupTimer() {
     event.preventDefault();
     addSession($("logUnit").value, Number($("logMinutes").value), $("logDate").value);
     $("logMinutes").value = "";
+    toast("Study session saved ✓");
   });
   showTime();
 }
@@ -597,6 +606,7 @@ function setupTimetableForm() {
       start: start,
       end: end
     };
+    const wasEditing = editingClassId !== null;
     if (editingClassId) {
       // update the class we are editing
       const c = data.timetable.find(function (x) { return x.id === editingClassId; });
@@ -609,6 +619,7 @@ function setupTimetableForm() {
     saveData();
     stopEditClass();
     renderAll();
+    toast(wasEditing ? "Class updated ✓" : "Class added ✓");
   });
 
   $("ttCancel").addEventListener("click", stopEditClass);
@@ -619,6 +630,7 @@ function setupTimetableForm() {
     saveData();
     stopEditClass();
     renderAll();
+    toast("Original timetable restored");
   });
 }
 
@@ -652,6 +664,7 @@ function deleteClass(id) {
   if (editingClassId === id) stopEditClass();
   saveData();
   renderAll();
+  toast("Class deleted");
 }
 
 // The "Today's classes" card on the Dashboard
@@ -685,9 +698,8 @@ const quotes = [
 ];
 
 function renderDashboard() {
-  // greeting depends on the time of day
-  const hour = new Date().getHours();
-  $("greeting").textContent = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  // greeting depends on the time of day (see welcomeMessage in part 11)
+  $("greeting").textContent = welcomeMessage().text;
 
   // a different quote each day
   const dayNumber = Math.floor(Date.now() / 86400000);
@@ -986,7 +998,223 @@ function setupChat() {
 
 
 /* ---------------------------------------------------------
-   11. START THE APP
+   11. WELCOME SCREEN & LOGIN
+   IMPORTANT: there is NO password written in this code.
+   The first time, you create your login. Only a scrambled
+   version of the password (a "hash") is saved, and only in
+   YOUR browser. Anyone can read this code, but they cannot
+   find your password in it.
+
+   Note: this is a privacy screen for your device, not bank-
+   level security. Your data never leaves your browser anyway.
+   --------------------------------------------------------- */
+const ACCOUNT_KEY = "studyTrackerAccount";   // where your username + scrambled password are saved
+const SESSION_KEY = "studyTrackerLoggedIn";  // remembers you are logged in until you close the tab
+
+// The greeting changes with the time of day
+function welcomeMessage() {
+  const hour = new Date().getHours();
+  if (hour < 5)  return { text: "Why are you up so late?", emoji: "🦉", sub: "Night owl mode. Don't forget to sleep!" };
+  if (hour < 12) return { text: "Good morning", emoji: "☀️", sub: "A fresh day to learn something new." };
+  if (hour < 17) return { text: "Good afternoon", emoji: "📚", sub: "Keep the momentum going." };
+  if (hour < 22) return { text: "Good evening", emoji: "🌙", sub: "A good time to review today's lessons." };
+  return { text: "Why are you up so late?", emoji: "🦉", sub: "Night owl mode. Don't forget to sleep!" };
+}
+
+// Read the saved account, or null if there isn't one yet
+function getAccount() {
+  try {
+    return JSON.parse(localStorage.getItem(ACCOUNT_KEY));
+  } catch (error) {
+    return null;
+  }
+}
+
+// Turn text into a scrambled "hash" (SHA-256). The same text always gives the
+// same hash, but you can't turn the hash back into the password.
+// "async" / "await" mean: wait for the browser to finish the calculation.
+async function hashText(text) {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map(function (b) { return b.toString(16).padStart(2, "0"); })
+    .join("");
+}
+
+// The clock on the welcome screen, e.g. "Tuesday 1 December · 12:30 PM"
+function updateLoginClock() {
+  const now = new Date();
+  $("loginClock").textContent =
+    now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) + " · " +
+    now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+// Hide the login screen and show the app
+function enterApp(message) {
+  try { sessionStorage.setItem(SESSION_KEY, "yes"); } catch (error) {}
+  $("loginScreen").classList.add("leaving");            // fade out (see .leaving in CSS)
+  setTimeout(function () { $("loginScreen").hidden = true; }, 400);
+  document.body.classList.remove("locked");
+  $("app").hidden = false;
+  renderAll();
+  if (message) toast(message);
+}
+
+function setupLogin() {
+  // Already logged in during this visit? Go straight to the app.
+  let loggedIn = false;
+  try { loggedIn = sessionStorage.getItem(SESSION_KEY) === "yes"; } catch (error) {}
+  if (loggedIn && getAccount()) {
+    $("loginScreen").hidden = true;
+    document.body.classList.remove("locked");
+    $("app").hidden = false;
+    return;
+  }
+
+  // Greeting + live clock
+  const welcome = welcomeMessage();
+  $("loginGreeting").textContent = welcome.text;
+  $("loginEmoji").textContent = welcome.emoji;
+  $("loginSub").textContent = welcome.sub;
+  updateLoginClock();
+  setInterval(updateLoginClock, 1000);
+
+  const account = getAccount();
+  const firstTime = account === null;
+  if (firstTime) {
+    // First visit on this device: create the login
+    $("loginUser").value = "_userissams";
+    $("loginPass").autocomplete = "new-password";
+    $("loginBtn").textContent = "Create my login →";
+    $("loginNote").textContent = "First time on this device: choose your password (at least 6 characters). It is saved only on this device, in scrambled form, never in the website's code.";
+    $("forgotBtn").hidden = true;
+  } else {
+    $("loginUser").value = account.user;
+    $("loginNote").textContent = "Your login is saved only on this device.";
+  }
+
+  // Show / hide the password
+  $("showPass").addEventListener("click", function () {
+    const hidden = $("loginPass").type === "password";
+    $("loginPass").type = hidden ? "text" : "password";
+    this.textContent = hidden ? "Hide" : "Show";
+  });
+
+  $("loginForm").addEventListener("submit", async function (event) {
+    event.preventDefault();
+    const user = $("loginUser").value.trim();
+    const pass = $("loginPass").value;
+    $("loginError").textContent = "";
+
+    if (!window.crypto || !crypto.subtle) {
+      $("loginError").textContent = "Your browser can't do this here. Open the site from its https:// link in Chrome or Edge.";
+      return;
+    }
+    const hash = await hashText(user + ":" + pass);
+
+    if (firstTime) {
+      if (pass.length < 6) {
+        $("loginError").textContent = "Please use at least 6 characters.";
+        return;
+      }
+      try { localStorage.setItem(ACCOUNT_KEY, JSON.stringify({ user: user, hash: hash })); } catch (error) {}
+      enterApp("Login created. Welcome, " + user + "! 🎉");
+    } else if (user === account.user && hash === account.hash) {
+      enterApp("Welcome back, " + user + "! 👋");
+    } else {
+      $("loginError").textContent = "Wrong username or password. Try again.";
+      $("loginPass").value = "";
+      $("loginCard").classList.remove("shake");
+      void $("loginCard").offsetWidth;          // restart the shake animation
+      $("loginCard").classList.add("shake");
+    }
+  });
+
+  // Forgot password: remove the saved login (your units, tasks and marks stay)
+  $("forgotBtn").addEventListener("click", function () {
+    if (!confirm("Reset your login on this device? Your units, tasks and marks are kept. You'll create a new password.")) return;
+    try { localStorage.removeItem(ACCOUNT_KEY); } catch (error) {}
+    location.reload();
+  });
+}
+
+function setupLogout() {
+  $("logoutBtn").addEventListener("click", function () {
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (error) {}
+    location.reload();   // reload the page: the welcome screen appears again
+  });
+}
+
+
+/* ---------------------------------------------------------
+   12. LIVELY EXTRAS
+   Dark mode, pop-up messages (toasts), confetti, and the
+   clickable stat cards on the Dashboard.
+   --------------------------------------------------------- */
+
+// --- Light / dark mode ---
+function setTheme(theme) {
+  if (theme === "dark") {
+    document.documentElement.dataset.theme = "dark";   // CSS: html[data-theme="dark"]
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+  try { localStorage.setItem("studyTrackerTheme", theme); } catch (error) {}
+  // every theme button shows what it will switch TO
+  document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
+    button.textContent = theme === "dark" ? "☀️ Light" : "🌙 Dark";
+  });
+}
+
+function setupTheme() {
+  const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  setTheme(current);
+  document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      const isDark = document.documentElement.dataset.theme === "dark";
+      setTheme(isDark ? "light" : "dark");
+    });
+  });
+}
+
+// --- Toast: a small message that pops up for 2 seconds ---
+let toastTimer = null;
+function toast(message) {
+  $("toast").textContent = message;
+  $("toast").classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { $("toast").classList.remove("show"); }, 2200);
+}
+
+// --- Confetti: 40 small coloured pieces that fall down the screen ---
+function confetti() {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const colours = ["#8fd36b", "#1f6b14", "#f4c46a", "#dcebb8", "#4a90e2", "#ff8a7a"];
+  for (let i = 0; i < 40; i++) {
+    const piece = document.createElement("span");
+    piece.className = "confetti";
+    piece.style.left = Math.random() * 100 + "vw";
+    piece.style.background = colours[i % colours.length];
+    piece.style.animationDuration = 1.2 + Math.random() * 1 + "s";
+    piece.style.animationDelay = Math.random() * 0.3 + "s";
+    document.body.appendChild(piece);
+    setTimeout(function () { piece.remove(); }, 2600);
+  }
+}
+
+// --- Clicking a stat card on the Dashboard opens its page ---
+function goTo(section) {
+  document.querySelector('button.nav-btn[data-section="' + section + '"]').click();
+}
+function setupStatCards() {
+  document.querySelectorAll("[data-go]").forEach(function (card) {
+    card.addEventListener("click", function () { goTo(card.dataset.go); });
+  });
+}
+
+
+/* ---------------------------------------------------------
+   13. START THE APP
    renderAll() redraws every part of the page from "data".
    We call it whenever something changes.
    --------------------------------------------------------- */
@@ -1015,5 +1243,9 @@ setupTimer();
 setupBackup();
 setupTimetableForm();
 setupChat();
+setupTheme();
+setupStatCards();
+setupLogout();
 $("taskDue").value = todayString();
 renderAll();
+setupLogin();   // shows the welcome screen (or goes straight in if already logged in)

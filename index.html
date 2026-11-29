@@ -3,25 +3,57 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>samsstudytracker</title>
+  <title>My Study Tracker</title>
   <link rel="icon" href="images/logo.svg" type="image/svg+xml">
   <!-- Font from Google Fonts (Instrument Sans) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="css/style.css">
+  <!-- Apply your saved light/dark choice straight away, so the page doesn't flash white -->
+  <script>
+    try { if (localStorage.getItem("studyTrackerTheme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}
+  </script>
 </head>
-<body>
+<body class="locked">
 
-  <!-- The whole app: a sidebar on the left, the main area on the right -->
-  <div class="app">
+  <!-- ===== WELCOME + LOGIN SCREEN (shown first) ===== -->
+  <div class="login-screen" id="loginScreen">
+    <button type="button" class="theme-btn login-theme" data-theme-toggle>🌙 Dark</button>
+    <div class="login-card" id="loginCard">
+      <img src="images/logo.svg" alt="Logo" class="login-logo">
+      <p class="login-clock" id="loginClock"></p>
+      <h1 class="login-greeting"><span id="loginGreeting">Hello</span> <span class="wave" id="loginEmoji">👋</span></h1>
+      <p class="login-sub" id="loginSub">Welcome to your study tracker.</p>
+
+      <form id="loginForm" class="login-form">
+        <label for="loginUser">Username</label>
+        <input type="text" id="loginUser" autocomplete="username" required>
+        <label for="loginPass">Password</label>
+        <div class="pass-row">
+          <input type="password" id="loginPass" autocomplete="current-password" required>
+          <button type="button" class="show-pass" id="showPass">Show</button>
+        </div>
+        <p class="login-error" id="loginError" role="alert"></p>
+        <button type="submit" class="btn login-btn" id="loginBtn">Log in →</button>
+      </form>
+      <p class="login-note" id="loginNote"></p>
+      <button type="button" class="link-btn" id="forgotBtn">Forgot password?</button>
+    </div>
+  </div>
+
+  <!-- The whole app: a sidebar on the left, the main area on the right (hidden until you log in) -->
+  <div class="app" id="app" hidden>
 
     <!-- ===== SIDEBAR ===== -->
     <aside class="sidebar">
       <div class="brand">
         <img src="images/logo.svg" alt="Logo" class="logo">
-        <span class="brand-name">_userissams</span>
+        <span class="brand-name">Study Tracker</span>
       </div>
+
+      <!-- Light / dark mode switch -->
+      <button type="button" class="theme-btn" data-theme-toggle>🌙 Dark</button>
 
       <!-- Navigation: each button shows one section. The <svg> is a small icon. -->
       <nav class="nav">
@@ -36,6 +68,8 @@
         <!-- WhatsApp link: replace the address in href="..." with YOUR link.
              Class group: https://chat.whatsapp.com/XXXXXXXX   Your number: https://wa.me/2547XXXXXXXX -->
         <a class="nav-btn nav-link" id="whatsappLink" href="https://chat.whatsapp.com/YOUR-GROUP-LINK" target="_blank" rel="noopener"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 .8a4 4 0 0 1-1.8-1.8l.8-1-1-2z"/></svg><span>WhatsApp</span><span class="chip">↗</span></a>
+        <!-- Log out (a button WITHOUT data-section, so it doesn't open a page) -->
+        <button type="button" class="nav-btn logout-btn" id="logoutBtn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h4v16h-4"/><path d="M10 8l-4 4 4 4M6 12h10"/></svg><span>Log out</span></button>
       </nav>
 
       <!-- Bottom of the sidebar: who this tracker is for -->
@@ -43,7 +77,7 @@
         <div class="avatar">CS</div>
         <div>
           <div class="profile-name">BSc Computer Science</div>
-           <div class="profile-sub">Year 1 · Maseno University</div>
+          <div class="profile-sub">Year 1 · Maseno University</div>
         </div>
       </div>
     </aside>
@@ -66,10 +100,10 @@
       <p class="quote" id="quote"></p>
 
       <div class="stats">
-        <div class="card stat"><span class="stat-num" id="statUnits">0</span><span class="stat-label">Units this semester</span></div>
-        <div class="card stat"><span class="stat-num" id="statTasks">0</span><span class="stat-label">Pending tasks</span></div>
-        <div class="card stat"><span class="stat-num" id="statHours">0</span><span class="stat-label">Hours studied (last 7 days)</span></div>
-        <div class="card stat"><span class="stat-num" id="statAvg">–</span><span class="stat-label" id="statClass">Average mark</span></div>
+        <div class="card stat" data-go="units" title="Open Units"><span class="stat-num" id="statUnits">0</span><span class="stat-label">Units this semester</span></div>
+        <div class="card stat" data-go="tasks" title="Open Tasks"><span class="stat-num" id="statTasks">0</span><span class="stat-label">Pending tasks</span></div>
+        <div class="card stat" data-go="timer" title="Open Study Timer"><span class="stat-num" id="statHours">0</span><span class="stat-label">Hours studied (last 7 days)</span></div>
+        <div class="card stat" data-go="grades" title="Open Grades"><span class="stat-num" id="statAvg">–</span><span class="stat-label" id="statClass">Average mark</span></div>
       </div>
 
       <!-- Today's classes (filled in by JavaScript from the timetable) -->
@@ -254,6 +288,9 @@
       <button type="submit" class="btn">Send</button>
     </form>
   </div>
+
+  <!-- Small pop-up message, e.g. "Task added ✓" -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="js/app.js"></script>
 </body>

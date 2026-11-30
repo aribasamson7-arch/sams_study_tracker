@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap">
   <!-- "?v=7" is a version number. Change it (v=8, v=9...) every time you update the CSS or JS,
        so browsers download the new file instead of using an old saved copy. -->
-  <link rel="stylesheet" href="css/style.css?v=8">
+  <link rel="stylesheet" href="css/style.css?v=9">
   <!-- Apply your saved light/dark choice straight away, so the page doesn't flash white -->
   <script>
     try { if (localStorage.getItem("studyTrackerTheme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}
@@ -46,6 +46,14 @@
         <p class="login-error" id="loginError" role="alert"></p>
         <button type="submit" class="btn login-btn" id="loginBtn">Log in →</button>
       </form>
+      <!-- Fingerprint login (only shown after you turn it on from the Home page) -->
+      <div class="finger-box" id="fingerBox" hidden>
+        <span class="or-line">or</span>
+        <button type="button" class="finger-btn" id="fingerBtn">
+          <span class="finger-icon" id="fingerIcon">👆</span>
+          <span id="fingerText">Log in with fingerprint</span>
+        </button>
+      </div>
       <p class="login-note" id="loginNote"></p>
       <button type="button" class="link-btn" id="forgotBtn">Forgot password?</button>
       <!-- Install button (hidden when you are already using the installed app) -->
@@ -124,6 +132,11 @@
           <span class="remind-status" id="remindStatus" hidden>🔔 Reminders are ON
             <button type="button" class="link-btn" id="remindTest">Send a test</button>
             <button type="button" class="link-btn" id="remindOff">Turn off</button>
+          </span>
+          <!-- Fingerprint login: set it up once, then log in with your finger -->
+          <button type="button" class="install-btn finger-on-btn" id="fingerOn" hidden>👆 Turn on fingerprint login</button>
+          <span class="remind-status" id="fingerStatus" hidden>👆 Fingerprint login is ON
+            <button type="button" class="link-btn" id="fingerOff">Turn off</button>
           </span>
         </div>
       </div>
@@ -448,6 +461,6 @@
   <!-- Small pop-up message, e.g. "Task added ✓" -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/app.js?v=8"></script>
+  <script src="js/app.js?v=9"></script>
 </body>
 </html>

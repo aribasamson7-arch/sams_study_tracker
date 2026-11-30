@@ -146,7 +146,15 @@ body {
 .nav-link .chip { margin-left: auto; }
 
 /* ---------- Sidebar: profile at the bottom ---------- */
-.profile { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 8px; }
+.profile {
+  margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 8px;
+  width: 100%; border: none; border-radius: 10px; background: none; color: var(--text);
+  font-family: var(--font); text-align: left; cursor: pointer;
+}
+.profile:hover { background: var(--active); }
+.profile-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.profile-name, .profile-sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.profile-gear { font-size: 0.9rem; opacity: 0.6; }
 .avatar {
   width: 36px; height: 36px; border-radius: 8px; flex: none;
   background: var(--primary); color: var(--primary-text);
@@ -894,7 +902,10 @@ html[data-theme="dark"] .unit-card .count { color: #a5b4fc; }
   }
   .brand { padding: 0; }
   .brand-name { font-size: 1.15rem; }
-  .profile { display: none; }
+  .profile { margin: 0; width: auto; padding: 0; flex: none; }   /* phones: just the round avatar */
+  .profile-text, .profile-gear { display: none; }
+  .profile .avatar { width: 40px; height: 40px; border-radius: 50%; }
+  .sidebar .theme-btn { margin-left: auto !important; }
   .hide-phone { display: none; }
 
   /* Theme button: just a round icon on phones */
@@ -1029,3 +1040,52 @@ html[data-theme="dark"] .unit-card .count { color: #a5b4fc; }
 
 .finger-on-btn { background: #4f46e5; color: #ffffff; animation: none; }
 .finger-on-btn[hidden] { display: none; }
+
+/* =========================================================
+   MANY USERS: sign up steps, profile window
+   ========================================================= */
+[hidden] { display: none !important; }   /* anything with the "hidden" attribute is always hidden */
+
+.login-card.wide { max-width: 520px; }
+.signup-link { width: 100%; margin-top: 12px; }
+
+/* the 4 little bars at the top of sign up */
+.steps { display: flex; gap: 6px; margin-bottom: 6px; }
+.steps span { flex: 1; height: 5px; border-radius: 999px; background: var(--line); transition: background 0.3s ease; }
+.steps span.done { background: var(--heading); }
+.step-label { font-size: 0.78rem; color: var(--muted); text-align: left; margin-bottom: 10px; }
+
+.signup-step { display: flex; flex-direction: column; gap: 10px; text-align: left; animation: fadeUp 0.3s ease; }
+.signup-title { font-size: 1.25rem; margin-bottom: 2px; }
+.signup-step label, .profile-form label {
+  display: block;
+  font-size: 0.82rem; font-weight: 600; color: var(--text); text-align: left;
+}
+.signup-step label input, .signup-step label select,
+.profile-form label input, .profile-form label select { display: block; width: 100%; margin-top: 4px; font-weight: 400; }
+.optional { font-weight: 400; color: var(--muted); }
+.two-cols { display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; }
+.signup-step .hint { margin: 0; }
+
+/* the one-tap Maseno preset */
+.preset-card {
+  display: flex; flex-direction: column; gap: 2px; padding: 14px 16px;
+  text-align: left; font-family: var(--font); color: var(--text);
+  background: var(--active); border: 2px dashed var(--chip); border-radius: 14px; cursor: pointer;
+}
+.preset-card span { font-size: 0.8rem; color: var(--muted); }
+.preset-card:hover { border-color: var(--heading); }
+.preset-card.picked { border-style: solid; border-color: var(--heading); }
+.preset-card.picked strong::after { content: "  ✓ added"; color: var(--success); }
+
+/* small "add" forms and lists inside sign up */
+.mini-form { display: flex; flex-wrap: wrap; gap: 6px; }
+.mini-form input, .mini-form select { flex: 1 1 110px; padding: 8px 10px; font-size: 0.88rem; }
+.mini-list { max-height: 190px; overflow-y: auto; }
+.mini-list li { padding: 7px 0; font-size: 0.88rem; }
+
+.signup-nav { display: flex; justify-content: space-between; gap: 10px; margin-top: 8px; }
+
+/* the profile window */
+.profile-form { display: flex; flex-direction: column; gap: 10px; }
+.profile-form .hint { margin: 0; }

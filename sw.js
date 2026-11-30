@@ -12,7 +12,7 @@
    ========================================================= */
 
 // Change this name when you want to throw away all old saved copies.
-const CACHE_NAME = "study-tracker-v2";
+const CACHE_NAME = "study-tracker-v3";
 
 // The files the app needs. They are saved when the app is installed.
 const APP_FILES = [
@@ -51,6 +51,22 @@ self.addEventListener("activate", function (event) {
 // 3. FETCH: every time the app asks for a file
 self.addEventListener("fetch", function (event) {
   const request = event.request;
+
+  // The PDF reader (PDF.js from cdnjs) never changes, so: use the saved copy if we have one,
+  // otherwise download it once and save it. After that, notes open even with no internet.
+  if (request.method === "GET" && new URL(request.url).hostname === "cdnjs.cloudflare.com") {
+    event.respondWith(
+      caches.match(request).then(function (saved) {
+        return saved || fetch(request).then(function (response) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then(function (cache) { cache.put(request, copy); });
+          return response;
+        });
+      })
+    );
+    return;
+  }
+
   // only handle normal "get" requests for OUR files (not eLearning, WhatsApp or Google Fonts)
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
 

@@ -12,7 +12,7 @@
    ========================================================= */
 
 // Change this name when you want to throw away all old saved copies.
-const CACHE_NAME = "study-tracker-v3";
+const CACHE_NAME = "study-tracker-v4";
 
 // The files the app needs. They are saved when the app is installed.
 const APP_FILES = [
@@ -70,8 +70,12 @@ self.addEventListener("fetch", function (event) {
   // only handle normal "get" requests for OUR files (not eLearning, WhatsApp or Google Fonts)
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
 
+  // "no-cache" = always ask GitHub for the newest version (never use an old saved copy while online).
+  // Page loads ("navigate") must be fetched as they are, so only the other files get "no-cache".
+  const freshRequest = request.mode === "navigate" ? request : new Request(request.url, { cache: "no-cache" });
+
   event.respondWith(
-    fetch(request)
+    fetch(freshRequest)
       .then(function (response) {
         // online: save a fresh copy, then use it
         const copy = response.clone();

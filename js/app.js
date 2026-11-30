@@ -1,1 +1,1976 @@
+/* =========================================================
+   MY STUDY TRACKER - app.js
+   ---------------------------------------------------------
+   HTML = the structure (what is on the page)
+   CSS  = the looks (colours, sizes, layout)
+   JS   = the behaviour (what happens when you click, type,
+          and how data is saved)
 
+   This file is split into small parts:
+     1. Saving & loading data
+     2. Small helper functions
+     3. Navigation (switching tabs)
+     4. Units
+     5. Tasks
+     6. Study timer & sessions
+     7. Grades
+    7b. Timetable
+     8. Dashboard (+ 8b. Home page)
+     9. Backup (export / import / reset)
+    10. Study Assistant (floating chat)
+    11. Welcome screen & login
+    12. Lively extras (dark mode, pop-up messages, confetti)
+    13. Install as an app (PWA)
+    14. Reminders (phone notifications, bro-code style 😂)
+    15. Notes (lecture notes saved by unit + reader)
+    16. Start the app
+   ========================================================= */
+
+
+/* ---------------------------------------------------------
+   1. SAVING & LOADING DATA
+   localStorage is a small storage space inside your browser.
+   It keeps data even after you close the page.
+   It can only store text, so we turn our data into text
+   with JSON.stringify() and back with JSON.parse().
+   --------------------------------------------------------- */
+const STORAGE_KEY = "studyTrackerData";
+
+// What the app starts with the very first time.
+// My real units: Year 1 (New Syllabus), Semester 1, 2026/2027.
+// Every unit is a core unit ("1C" on the allocation list), so they all count the same (3).
+function getDefaultData() {
+  return {
+    units: [
+      { id: makeId(), code: "CIR 101", name: "Discrete Structures I", credits: 3, lecturer: "SMASS", cat: null, exam: null },
+      { id: makeId(), code: "CIR 103", name: "Electrical Principles", credits: 3, lecturer: "Mr. Nyabundi", cat: null, exam: null },
+      { id: makeId(), code: "CIR 107", name: "Computer Applications", credits: 3, lecturer: "Dr. Vivian", cat: null, exam: null },
+      { id: makeId(), code: "CCS 115", name: "Introduction to Networks and Internet Technologies", credits: 3, lecturer: "Dr. Obuhuma", cat: null, exam: null },
+      { id: makeId(), code: "CCS 117", name: "Fundamentals of Computing", credits: 3, lecturer: "Mr. Abwao", cat: null, exam: null },
+      { id: makeId(), code: "CCS 119", name: "Introduction to Digital Logic", credits: 3, lecturer: "Prof. McOyowo", cat: null, exam: null },
+      { id: makeId(), code: "CCS 121", name: "Introduction to Programming", credits: 3, lecturer: "Mr. Adongo", cat: null, exam: null },
+      { id: makeId(), code: "MAS 103", name: "Introduction to Probability Theory", credits: 3, lecturer: "SMASS", cat: null, exam: null },
+      { id: makeId(), code: "AEN 105", name: "Communication Skills", credits: 3, lecturer: "Online", cat: null, exam: null }
+    ],
+    tasks: [],
+    sessions: [],
+    timetable: getDefaultTimetable()
+  };
+}
+
+function loadData() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      const loaded = JSON.parse(saved);
+      // data saved by an older version has no timetable yet: give it the original one
+      if (!loaded.timetable) loaded.timetable = getDefaultTimetable();
+      return loaded;
+    }
+  } catch (error) {
+    console.log("Could not load saved data:", error);
+  }
+  return getDefaultData();
+}
+
+function saveData() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch (error) {
+    console.log("Could not save data:", error);
+  }
+}
+
+// "data" holds everything: units, tasks and study sessions.
+let data;
+
+
+/* ---------------------------------------------------------
+   2. SMALL HELPER FUNCTIONS
+   --------------------------------------------------------- */
+
+// Makes a random unique id like "lq3x9a2k" so each item can be found later.
+function makeId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+// Shortcut: $("unitForm") is the same as document.getElementById("unitForm")
+function $(id) {
+  return document.getElementById(id);
+}
+
+// Stops people typing HTML code into inputs and breaking the page.
+function escapeHTML(text) {
+  const div = document.createElement("div");
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+// Today's date as "2026-11-28" (the format <input type="date"> uses).
+function todayString() {
+  const d = new Date();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return d.getFullYear() + "-" + month + "-" + day;
+}
+
+// How many days from today until a date (negative = it already passed).
+function daysUntil(dateString) {
+  const oneDay = 1000 * 60 * 60 * 24;
+  const target = new Date(dateString + "T00:00:00");
+  const today = new Date(todayString() + "T00:00:00");
+  return Math.round((target - today) / oneDay);
+}
+
+// Find a unit's code using its id. Example: "CCS 101"
+function unitCode(unitId) {
+  const unit = data.units.find(function (u) { return u.id === unitId; });
+  return unit ? unit.code : "General";
+}
+
+// Fill every dropdown that has class="unit-select" with your units.
+function fillUnitDropdowns() {
+  const dropdowns = document.querySelectorAll(".unit-select");
+  dropdowns.forEach(function (select) {
+    const previous = select.value;
+    let options = '<option value="">General / no unit</option>';
+    data.units.forEach(function (unit) {
+      options += '<option value="' + unit.id + '">' + escapeHTML(unit.code + " – " + unit.name) + "</option>";
+    });
+    select.innerHTML = options;
+    select.value = previous; // keep what was selected before
+  });
+}
+
+
+/* ---------------------------------------------------------
+   3. NAVIGATION
+   All five sections are in index.html, but only the one
+   with class "active" is visible (see .section in CSS).
+   Clicking a nav button moves the "active" class.
+   --------------------------------------------------------- */
+function setupNavigation() {
+  const buttons = document.querySelectorAll("button.nav-btn[data-section]"); // only buttons that open a page
+  buttons.forEach(function (button) {
+    button.addEventListener("click", function () {
+      // remove "active" from every button and every section
+      buttons.forEach(function (b) { b.classList.remove("active"); });
+      document.querySelectorAll(".section").forEach(function (s) { s.classList.remove("active"); });
+
+      // add "active" to the clicked button and its section
+      button.classList.add("active");
+      $(button.dataset.section).classList.add("active");
+
+      // update the top line, e.g. "Study Tracker > Timetable"
+      $("crumb").textContent = button.textContent.trim();
+      // show "← Home" on every page except Home itself
+      $("backHome").hidden = button.dataset.section === "home";
+      window.scrollTo(0, 0);
+
+      renderAll(); // refresh so numbers are up to date
+    });
+  });
+}
+
+
+/* ---------------------------------------------------------
+   4. UNITS
+   --------------------------------------------------------- */
+function renderUnits() {
+  if (data.units.length === 0) {
+    $("unitTable").innerHTML = '<tr><td colspan="5" class="hint">No units yet. Add your first unit above.</td></tr>';
+    return;
+  }
+  let rows = "";
+  data.units.forEach(function (unit) {
+    rows += "<tr>" +
+      "<td><strong>" + escapeHTML(unit.code) + "</strong></td>" +
+      "<td>" + escapeHTML(unit.name) + "</td>" +
+      "<td>" + unit.credits + "</td>" +
+      "<td>" + escapeHTML(unit.lecturer || "–") + "</td>" +
+      '<td><button class="icon-btn" title="Delete" onclick="deleteUnit(\'' + unit.id + '\')">✕</button></td>' +
+      "</tr>";
+  });
+  $("unitTable").innerHTML = rows;
+}
+
+function deleteUnit(id) {
+  if (!confirm("Delete this unit? Its tasks and study sessions will stay but show as 'General'.")) return;
+  data.units = data.units.filter(function (u) { return u.id !== id; });
+  saveData();
+  renderAll();
+}
+
+function setupUnitForm() {
+  $("unitForm").addEventListener("submit", function (event) {
+    event.preventDefault(); // stop the page from reloading
+    data.units.push({
+      id: makeId(),
+      code: $("unitCode").value.trim().toUpperCase(),
+      name: $("unitName").value.trim(),
+      credits: Number($("unitCredits").value),
+      lecturer: $("unitLecturer").value.trim(),
+      cat: null,
+      exam: null
+    });
+    saveData();
+    this.reset();               // clear the form
+    $("unitCredits").value = 3;
+    renderAll();
+    toast("Unit added ✓");
+  });
+}
+
+
+/* ---------------------------------------------------------
+   5. TASKS (assignments, CATs, exams...)
+   --------------------------------------------------------- */
+
+// Returns a coloured label: "Overdue", "Due today", "In 3 days"...
+function dueBadge(task) {
+  if (task.done) return '<span class="badge">Done</span>';
+  const days = daysUntil(task.due);
+  if (days < 0) return '<span class="badge overdue">Overdue</span>';
+  if (days === 0) return '<span class="badge soon">Due today</span>';
+  if (days <= 3) return '<span class="badge soon">In ' + days + " day" + (days === 1 ? "" : "s") + "</span>";
+  return '<span class="badge">In ' + days + " days</span>";
+}
+
+function renderTasks() {
+  const showDone = $("showDone").checked;
+
+  // copy the list, hide completed ones (unless ticked), sort by due date
+  const tasks = data.tasks
+    .filter(function (t) { return showDone || !t.done; })
+    .sort(function (a, b) { return a.due.localeCompare(b.due); });
+
+  if (tasks.length === 0) {
+    $("taskList").innerHTML = '<li class="empty">Nothing here. Nice work!</li>';
+    return;
+  }
+
+  let html = "";
+  tasks.forEach(function (task) {
+    html += '<li class="' + (task.done ? "done" : "") + '">' +
+      '<input type="checkbox" ' + (task.done ? "checked" : "") + ' onchange="toggleTask(\'' + task.id + '\')">' +
+      '<div class="grow"><div class="title">' + escapeHTML(task.title) + "</div>" +
+      '<div class="meta">' + escapeHTML(unitCode(task.unitId)) + " · " + task.type + " · due " + task.due + "</div></div>" +
+      dueBadge(task) +
+      '<button class="icon-btn" title="Delete" onclick="deleteTask(\'' + task.id + '\')">✕</button>' +
+      "</li>";
+  });
+  $("taskList").innerHTML = html;
+}
+
+function toggleTask(id) {
+  const task = data.tasks.find(function (t) { return t.id === id; });
+  task.done = !task.done; // flip true <-> false
+  saveData();
+  renderAll();
+  if (task.done) {
+    confetti();
+    toast("Nice work! Task done 🎉");
+  }
+}
+
+function deleteTask(id) {
+  data.tasks = data.tasks.filter(function (t) { return t.id !== id; });
+  saveData();
+  renderAll();
+}
+
+function setupTaskForm() {
+  $("taskForm").addEventListener("submit", function (event) {
+    event.preventDefault();
+    data.tasks.push({
+      id: makeId(),
+      title: $("taskTitle").value.trim(),
+      unitId: $("taskUnit").value,
+      type: $("taskType").value,
+      due: $("taskDue").value,
+      done: false
+    });
+    saveData();
+    $("taskTitle").value = "";
+    renderAll();
+    toast("Task added ✓");
+  });
+  $("showDone").addEventListener("change", renderTasks);
+}
+
+
+/* ---------------------------------------------------------
+   6. STUDY TIMER & SESSIONS
+   setInterval() runs a function again and again (here every
+   second) so the clock counts down.
+   --------------------------------------------------------- */
+let timerMinutes = 25;     // chosen length
+let secondsLeft = 25 * 60; // what the clock shows
+let timerId = null;        // null = not running
+
+function showTime() {
+  const mins = Math.floor(secondsLeft / 60);
+  const secs = secondsLeft % 60;
+  const text = String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
+  $("timerDisplay").textContent = text;
+  document.title = timerId ? text + " · Studying" : "My Study Tracker";
+}
+
+function startOrPauseTimer() {
+  if (timerId) {
+    // it is running -> pause it
+    clearInterval(timerId);
+    timerId = null;
+    $("timerStart").textContent = "Resume";
+  } else {
+    // it is stopped -> start it
+    const endTime = Date.now() + secondsLeft * 1000;
+    timerId = setInterval(function () {
+      secondsLeft = Math.max(0, Math.round((endTime - Date.now()) / 1000));
+      showTime();
+      if (secondsLeft === 0) finishTimer();
+    }, 1000);
+    $("timerStart").textContent = "Pause";
+  }
+  showTime();
+}
+
+function resetTimer() {
+  clearInterval(timerId);
+  timerId = null;
+  secondsLeft = timerMinutes * 60;
+  $("timerStart").textContent = "Start";
+  showTime();
+}
+
+function finishTimer() {
+  addSession($("timerUnit").value, timerMinutes, todayString());
+  resetTimer();
+  alert("Well done! " + timerMinutes + " minutes saved. Take a short break.");
+}
+
+function addSession(unitId, minutes, date) {
+  data.sessions.push({ id: makeId(), unitId: unitId, minutes: minutes, date: date });
+  saveData();
+  renderAll();
+}
+
+function deleteSession(id) {
+  data.sessions = data.sessions.filter(function (s) { return s.id !== id; });
+  saveData();
+  renderAll();
+}
+
+function renderSessions() {
+  // newest first, only show the latest 8
+  const recent = data.sessions.slice().sort(function (a, b) { return b.date.localeCompare(a.date); }).slice(0, 8);
+  if (recent.length === 0) {
+    $("sessionList").innerHTML = '<li class="empty">No study sessions yet.</li>';
+    return;
+  }
+  let html = "";
+  recent.forEach(function (s) {
+    html += '<li><div class="grow">' + escapeHTML(unitCode(s.unitId)) +
+      '<div class="meta">' + s.date + "</div></div>" +
+      '<span class="badge">' + s.minutes + " min</span>" +
+      '<button class="icon-btn" title="Delete" onclick="deleteSession(\'' + s.id + '\')">✕</button></li>';
+  });
+  $("sessionList").innerHTML = html;
+}
+
+function setupTimer() {
+  $("timerStart").addEventListener("click", startOrPauseTimer);
+  $("timerReset").addEventListener("click", resetTimer);
+
+  // the 25 / 45 / 60 minute buttons
+  document.querySelectorAll(".timer-presets button").forEach(function (button) {
+    button.addEventListener("click", function () {
+      timerMinutes = Number(button.dataset.min);
+      resetTimer();
+    });
+  });
+
+  $("logDate").value = todayString();
+  $("logForm").addEventListener("submit", function (event) {
+    event.preventDefault();
+    addSession($("logUnit").value, Number($("logMinutes").value), $("logDate").value);
+    $("logMinutes").value = "";
+    toast("Study session saved ✓");
+  });
+  showTime();
+}
+
+
+/* ---------------------------------------------------------
+   7. GRADES
+   Common Kenyan university grading:
+     70-100 = A, 60-69 = B, 50-59 = C, 40-49 = D, below 40 = E (fail)
+   Change these numbers if your handbook says otherwise.
+   --------------------------------------------------------- */
+function letterGrade(mark) {
+  if (mark >= 70) return "A";
+  if (mark >= 60) return "B";
+  if (mark >= 50) return "C";
+  if (mark >= 40) return "D";
+  return "E";
+}
+
+function degreeClass(average) {
+  if (average >= 70) return "First Class Honours";
+  if (average >= 60) return "Second Class Upper";
+  if (average >= 50) return "Second Class Lower";
+  if (average >= 40) return "Pass";
+  return "Fail";
+}
+
+// Average of all units that have BOTH marks, weighted by credit hours.
+function calculateAverage() {
+  let totalPoints = 0;
+  let totalCredits = 0;
+  data.units.forEach(function (u) {
+    if (u.cat !== null && u.exam !== null) {
+      totalPoints += (u.cat + u.exam) * u.credits;
+      totalCredits += u.credits;
+    }
+  });
+  if (totalCredits === 0) return null;
+  return totalPoints / totalCredits;
+}
+
+function renderGrades() {
+  if (data.units.length === 0) {
+    $("gradeTable").innerHTML = '<tr><td colspan="5" class="hint">Add units first.</td></tr>';
+  } else {
+    let rows = "";
+    data.units.forEach(function (u) {
+      const hasBoth = u.cat !== null && u.exam !== null;
+      const total = hasBoth ? u.cat + u.exam : null;
+      const grade = hasBoth ? letterGrade(total) : "–";
+      rows += "<tr>" +
+        "<td><strong>" + escapeHTML(u.code) + "</strong><div class='hint'>" + escapeHTML(u.name) + "</div></td>" +
+        '<td><input type="number" min="0" max="30" value="' + (u.cat ?? "") + '" onchange="setMark(\'' + u.id + '\', \'cat\', this.value, 30)"></td>' +
+        '<td><input type="number" min="0" max="70" value="' + (u.exam ?? "") + '" onchange="setMark(\'' + u.id + '\', \'exam\', this.value, 70)"></td>' +
+        "<td>" + (total ?? "–") + "</td>" +
+        '<td class="grade-' + grade + '">' + grade + "</td>" +
+        "</tr>";
+    });
+    $("gradeTable").innerHTML = rows;
+  }
+
+  const avg = calculateAverage();
+  $("gradeSummary").innerHTML = avg === null
+    ? "Enter both marks for at least one unit to see your average."
+    : "Weighted average: <strong>" + avg.toFixed(1) + "%</strong> (" + letterGrade(avg) + ") · On track for: <strong>" + degreeClass(avg) + "</strong>";
+
+  renderGpaChart();
+}
+
+// Grade points for GPA: A = 4, B = 3, C = 2, D = 1, E = 0
+function gradePoints(mark) {
+  if (mark >= 70) return 4;
+  if (mark >= 60) return 3;
+  if (mark >= 50) return 2;
+  if (mark >= 40) return 1;
+  return 0;
+}
+
+// GPA out of 4.0, weighted by credit hours (only units with both marks)
+function calculateGPA() {
+  let points = 0;
+  let credits = 0;
+  data.units.forEach(function (u) {
+    if (u.cat !== null && u.exam !== null) {
+      points += gradePoints(u.cat + u.exam) * u.credits;
+      credits += u.credits;
+    }
+  });
+  return credits === 0 ? null : points / credits;
+}
+
+// The bar chart: one bar per unit, length = total mark out of 100
+function renderGpaChart() {
+  const gpa = calculateGPA();
+  $("gpaNum").textContent = gpa === null ? "–" : gpa.toFixed(2);
+
+  const gradeLines = [40, 50, 60, 70];   // where D, C, B and A start
+  // the grade letter sits in the middle of its band: E is 0-40, D is 40-50 ... A is 70-100
+  const bandLabels = [[20, "E"], [45, "D"], [55, "C"], [65, "B"], [85, "A"]];
+
+  // labels along the top
+  let html = '<div class="gpa-scale">';
+  bandLabels.forEach(function (band) {
+    html += '<span style="left:' + band[0] + '%">' + band[1] + "</span>";
+  });
+  html += "</div>";
+
+  // one row per unit
+  data.units.forEach(function (u) {
+    const hasBoth = u.cat !== null && u.exam !== null;
+    const total = hasBoth ? u.cat + u.exam : null;
+    const detail = hasBoth
+      ? u.code + " · " + u.name + " · CAT " + u.cat + "/30 + Exam " + u.exam + "/70 = " + total + " (" + letterGrade(total) + ", " + gradePoints(total) + (gradePoints(total) === 1 ? " point)" : " points)")
+      : u.code + " · " + u.name + " · no marks yet. Add them in the table above.";
+
+    html += '<div class="gpa-row" tabindex="0" data-detail="' + escapeHTML(detail) + '">' +
+      '<span class="gpa-unit">' + escapeHTML(u.code) + "</span>" +
+      '<div class="gpa-track">';
+    gradeLines.forEach(function (value) {
+      html += '<span class="gpa-line" style="left:' + value + '%"></span>';
+    });
+    html += hasBoth
+      ? '<span class="gpa-bar" style="width:' + total + '%"></span>'
+      : '<span class="gpa-empty">No marks yet</span>';
+    html += "</div>" +
+      '<span class="gpa-value">' + (hasBoth ? total + " " + letterGrade(total) : "–") + "</span>" +
+      "</div>";
+  });
+  html += '<p class="gpa-detail" id="gpaDetail">Tap a bar to see the details.</p>';
+  $("gpaChart").innerHTML = html;
+
+  // tapping or hovering a row shows its details underneath the chart
+  document.querySelectorAll(".gpa-row").forEach(function (row) {
+    function showDetail() {
+      document.querySelectorAll(".gpa-row").forEach(function (r) { r.classList.remove("picked"); });
+      row.classList.add("picked");
+      $("gpaDetail").textContent = row.dataset.detail;
+    }
+    row.addEventListener("click", showDetail);
+    row.addEventListener("mouseenter", showDetail);
+    row.addEventListener("focus", showDetail);
+  });
+}
+
+// Called when you type a mark. Keeps it between 0 and the maximum.
+function setMark(unitId, field, value, max) {
+  const unit = data.units.find(function (u) { return u.id === unitId; });
+  if (value === "") {
+    unit[field] = null;
+  } else {
+    unit[field] = Math.min(max, Math.max(0, Number(value)));
+  }
+  saveData();
+  renderAll();
+}
+
+
+/* ---------------------------------------------------------
+   7b. TIMETABLE (editable)
+   Your classes are saved in data.timetable, so you can add,
+   edit and delete them on the Timetable page.
+   Times use the 24-hour clock ("15:00" = 3 PM) because that
+   makes them easy to compare.
+   --------------------------------------------------------- */
+
+// The original Semester 1 timetable. Used the first time, and by "Restore original timetable".
+function getDefaultTimetable() {
+  return [
+    { id: makeId(), day: "Monday",    unit: "CCS 115", room: "TB2",         start: "09:00", end: "12:00" },
+    { id: makeId(), day: "Monday",    unit: "MAS 103", room: "TB2",         start: "15:00", end: "17:00" },
+    { id: makeId(), day: "Tuesday",   unit: "CCS 119", room: "TB2",         start: "10:00", end: "12:00" },
+    { id: makeId(), day: "Tuesday",   unit: "CIR 103", room: "NL2",         start: "12:00", end: "15:00" },
+    { id: makeId(), day: "Wednesday", unit: "CCS 121", room: "LAB 1, 3, 4", start: "08:00", end: "10:00" },
+    { id: makeId(), day: "Wednesday", unit: "CIR 107", room: "LAB 5",       start: "13:00", end: "15:00" },
+    { id: makeId(), day: "Thursday",  unit: "CCS 119", room: "TB2",         start: "10:00", end: "11:00" },
+    { id: makeId(), day: "Friday",    unit: "CIR 107", room: "Online",      start: "07:00", end: "09:00" },
+    { id: makeId(), day: "Friday",    unit: "CIR 101", room: "Online",      start: "10:00", end: "12:00" }
+  ];
+}
+
+const WEEK_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+
+// Today's name, e.g. "Tuesday". getDay() gives 0 for Sunday, 1 for Monday...
+function todayName() {
+  const names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  return names[new Date().getDay()];
+}
+
+// The time right now as "HH:MM", e.g. "14:05"
+function nowTime() {
+  const d = new Date();
+  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+}
+
+// Turns "15:00" into "3:00 PM"
+function formatTime(time) {
+  const parts = time.split(":");      // "15:00" -> ["15", "00"]
+  const hour = Number(parts[0]);
+  const ampm = hour >= 12 ? "PM" : "AM";
+  const hour12 = hour % 12 === 0 ? 12 : hour % 12;
+  return hour12 + ":" + parts[1] + " " + ampm;
+}
+
+// Full unit name from a code, e.g. "CCS 121" -> "Introduction to Programming"
+function unitName(code) {
+  const unit = data.units.find(function (u) { return u.code === code; });
+  return unit ? unit.name : "";
+}
+
+// All classes on one day, earliest first
+function classesOn(day) {
+  return data.timetable
+    .filter(function (c) { return c.day === day; })
+    .sort(function (a, b) { return a.start.localeCompare(b.start); });
+}
+
+// "past" = already ended, "now" = happening now, "" = later
+function classStatus(c) {
+  const now = nowTime();
+  if (now >= c.end) return "past";
+  if (now >= c.start) return "now";
+  return "";
+}
+
+// The HTML for one class box. showActions = true adds the edit (✎) and delete (✕) buttons.
+function classHTML(c, status, showActions) {
+  const actions = showActions
+    ? '<div class="class-actions">' +
+        '<button class="icon-btn edit" title="Edit" onclick="startEditClass(\'' + c.id + '\')">✎</button>' +
+        '<button class="icon-btn" title="Delete" onclick="deleteClass(\'' + c.id + '\')">✕</button>' +
+      "</div>"
+    : "";
+  return '<div class="class-item ' + status + '">' + actions +
+    '<div class="class-time">' + formatTime(c.start) + " – " + formatTime(c.end) + "</div>" +
+    "<strong>" + escapeHTML(c.unit) + "</strong>" +
+    (status === "now" ? ' <span class="badge soon">Now</span>' : "") +
+    '<div class="meta">' + escapeHTML(unitName(c.unit)) + "</div>" +
+    '<span class="badge' + (c.room === "Online" ? " online" : "") + '">' + escapeHTML(c.room) + "</span>" +
+    "</div>";
+}
+
+// The Timetable tab: one card per weekday
+function renderTimetable() {
+  const today = todayName();
+  // show Saturday too, but only if you have a Saturday class
+  const days = classesOn("Saturday").length > 0 ? WEEK_DAYS.concat(["Saturday"]) : WEEK_DAYS;
+  let html = "";
+  days.forEach(function (day) {
+    const isToday = day === today;
+    html += '<div class="card day' + (isToday ? " today" : "") + '">';
+    html += "<h3>" + day + (isToday ? ' <span class="badge">Today</span>' : "") + "</h3>";
+    const classes = classesOn(day);
+    if (classes.length === 0) html += '<p class="hint">No classes</p>';
+    classes.forEach(function (c) {
+      html += classHTML(c, isToday ? classStatus(c) : "", true);
+    });
+    html += "</div>";
+  });
+  $("weekGrid").innerHTML = html;
+  fillTimetableUnits();
+}
+
+// Fill the unit dropdown in the timetable form with your unit codes
+function fillTimetableUnits() {
+  const select = $("ttUnit");
+  const previous = select.value;
+  let options = "";
+  data.units.forEach(function (u) {
+    options += '<option value="' + escapeHTML(u.code) + '">' + escapeHTML(u.code + " – " + u.name) + "</option>";
+  });
+  select.innerHTML = options;
+  if (previous) select.value = previous;
+}
+
+// --- Adding, editing and deleting classes ---
+let editingClassId = null;   // null = adding a new class; an id = editing that class
+
+function setupTimetableForm() {
+  $("classForm").addEventListener("submit", function (event) {
+    event.preventDefault();
+    const start = $("ttStart").value;
+    const end = $("ttEnd").value;
+    if (end <= start) {
+      alert("The end time must be after the start time.");
+      return;
+    }
+    const details = {
+      day: $("ttDay").value,
+      unit: $("ttUnit").value,
+      room: $("ttRoom").value.trim(),
+      start: start,
+      end: end
+    };
+    const wasEditing = editingClassId !== null;
+    if (editingClassId) {
+      // update the class we are editing
+      const c = data.timetable.find(function (x) { return x.id === editingClassId; });
+      Object.assign(c, details);   // copies the new details into the class
+    } else {
+      // add a new class
+      details.id = makeId();
+      data.timetable.push(details);
+    }
+    saveData();
+    stopEditClass();
+    renderAll();
+    toast(wasEditing ? "Class updated ✓" : "Class added ✓");
+  });
+
+  $("ttCancel").addEventListener("click", stopEditClass);
+
+  $("ttRestore").addEventListener("click", function () {
+    if (!confirm("Replace your timetable with the original Semester 1 timetable?")) return;
+    data.timetable = getDefaultTimetable();
+    saveData();
+    stopEditClass();
+    renderAll();
+    toast("Original timetable restored");
+  });
+}
+
+// Put a class's details into the form so you can change them
+function startEditClass(id) {
+  const c = data.timetable.find(function (x) { return x.id === id; });
+  editingClassId = id;
+  $("ttDay").value = c.day;
+  $("ttUnit").value = c.unit;
+  $("ttRoom").value = c.room;
+  $("ttStart").value = c.start;
+  $("ttEnd").value = c.end;
+  $("ttSubmit").textContent = "Save changes";
+  $("ttCancel").hidden = false;
+  $("formTitle").textContent = "Edit class";
+  $("classForm").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+// Go back to "add a new class" mode and clear the form
+function stopEditClass() {
+  editingClassId = null;
+  $("classForm").reset();
+  $("ttSubmit").textContent = "Add class";
+  $("ttCancel").hidden = true;
+  $("formTitle").textContent = "Add a class";
+}
+
+function deleteClass(id) {
+  if (!confirm("Delete this class from your timetable?")) return;
+  data.timetable = data.timetable.filter(function (x) { return x.id !== id; });
+  if (editingClassId === id) stopEditClass();
+  saveData();
+  renderAll();
+  toast("Class deleted");
+}
+
+// The "Today's classes" card on the Dashboard
+function renderTodayClasses() {
+  const today = todayName();
+  const classes = classesOn(today);
+  $("todayTitle").textContent = "Today's classes (" + today + ")";
+
+  if (today === "Saturday" || today === "Sunday") {
+    $("todayClasses").innerHTML = '<p class="hint">No classes this weekend. Good time to revise.</p>';
+  } else if (classes.length === 0) {
+    $("todayClasses").innerHTML = '<p class="hint">No classes today.</p>';
+  } else {
+    let html = '<div class="today-list">';
+    classes.forEach(function (c) { html += classHTML(c, classStatus(c)); });
+    $("todayClasses").innerHTML = html + "</div>";
+  }
+}
+
+
+/* ---------------------------------------------------------
+   8. DASHBOARD
+   --------------------------------------------------------- */
+const quotes = [
+  "Small progress every day adds up to big results.",
+  "Code a little, test a little, learn a lot.",
+  "First, solve the problem. Then, write the code.",
+  "Discipline beats motivation. Show up anyway.",
+  "Every expert was once a beginner.",
+  "Don't watch the clock; do what it does. Keep going."
+];
+
+function renderDashboard() {
+  // a different quote each day
+  const dayNumber = Math.floor(Date.now() / 86400000);
+  $("quote").textContent = "“" + quotes[dayNumber % quotes.length] + "”";
+
+  // last 7 days of study sessions
+  const weekSessions = data.sessions.filter(function (s) {
+    const d = daysUntil(s.date);
+    return d <= 0 && d > -7;
+  });
+  let weekMinutes = 0;
+  weekSessions.forEach(function (s) { weekMinutes += s.minutes; });
+
+  const pending = data.tasks.filter(function (t) { return !t.done; });
+  const avg = calculateAverage();
+
+  // the four number cards
+  $("statUnits").textContent = data.units.length;
+  $("statTasks").textContent = pending.length;
+  $("statHours").textContent = (weekMinutes / 60).toFixed(1);
+  $("statAvg").textContent = avg === null ? "–" : avg.toFixed(0) + "%";
+  $("statClass").textContent = avg === null ? "Average mark" : "Average · " + degreeClass(avg);
+
+  // next 5 deadlines
+  const upcoming = pending.slice().sort(function (a, b) { return a.due.localeCompare(b.due); }).slice(0, 5);
+  if (upcoming.length === 0) {
+    $("upcomingList").innerHTML = '<li class="empty">No pending tasks. Well done.</li>';
+  } else {
+    let html = "";
+    upcoming.forEach(function (t) {
+      html += '<li><div class="grow">' + escapeHTML(t.title) +
+        '<div class="meta">' + escapeHTML(unitCode(t.unitId)) + " · " + t.type + "</div></div>" + dueBadge(t) + "</li>";
+    });
+    $("upcomingList").innerHTML = html;
+  }
+
+  // simple bar chart: minutes per unit this week
+  const minutesPerUnit = {};
+  weekSessions.forEach(function (s) {
+    const code = unitCode(s.unitId);
+    minutesPerUnit[code] = (minutesPerUnit[code] || 0) + s.minutes;
+  });
+  const codes = Object.keys(minutesPerUnit);
+  if (codes.length === 0) {
+    $("hoursChart").innerHTML = '<p class="hint">Use the Study Timer and your progress will show here.</p>';
+  } else {
+    const most = Math.max.apply(null, Object.values(minutesPerUnit));
+    let bars = "";
+    codes.forEach(function (code) {
+      const mins = minutesPerUnit[code];
+      bars += '<div class="bar-row"><div class="bar-label"><span>' + escapeHTML(code) + "</span><span>" + (mins / 60).toFixed(1) + " h</span></div>" +
+        '<div class="bar-track"><div class="bar-fill" style="width:' + (mins / most * 100) + '%"></div></div></div>';
+    });
+    $("hoursChart").innerHTML = bars;
+  }
+}
+
+
+/* ---------------------------------------------------------
+   8b. HOME PAGE
+   The first page after you log in: a greeting and one tile
+   for every page. Each tile shows a small live hint.
+   --------------------------------------------------------- */
+function renderHome() {
+  const welcome = welcomeMessage();
+  $("homeGreeting").textContent = welcome.text;
+  $("homeEmoji").textContent = welcome.emoji;
+  $("homeDate").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+  // Units
+  $("tileUnits").textContent = data.units.length + " units this semester";
+
+  // Timetable: the next class
+  const next = findNextClass();
+  $("tileTimetable").textContent = next
+    ? "Next: " + next.cls.unit + " · " + (next.when === "today" ? "today" : next.when.replace("on ", "")) + " " + formatTime(next.cls.start)
+    : "Add your classes";
+
+  // Tasks: how many are pending and how many are due within 3 days
+  const pending = data.tasks.filter(function (t) { return !t.done; });
+  const soon = pending.filter(function (t) { return daysUntil(t.due) <= 3; });
+  $("tileTasks").textContent = pending.length === 0
+    ? "All done 🎉"
+    : pending.length + " pending" + (soon.length ? " · " + soon.length + " due soon" : "");
+
+  // Study timer: hours in the last 7 days
+  let minutes = 0;
+  data.sessions.forEach(function (s) {
+    const d = daysUntil(s.date);
+    if (d <= 0 && d > -7) minutes += s.minutes;
+  });
+  $("tileTimer").textContent = (minutes / 60).toFixed(1) + " h studied this week";
+
+  // Grades: the average
+  const avg = calculateAverage();
+  $("tileGrades").textContent = avg === null ? "Add your marks" : "Average " + avg.toFixed(0) + "% (" + letterGrade(avg) + ")";
+}
+
+function setupHome() {
+  // give each tile a number so they pop in one after another (see .tile in CSS)
+  document.querySelectorAll(".tile").forEach(function (tile, i) {
+    tile.style.setProperty("--i", i);
+  });
+
+  // the WhatsApp tile uses the same address as the sidebar link
+  $("whatsappTile").href = $("whatsappLink").href;
+
+  // "← Home" button and the "Study Tracker" text in the top line both go Home
+  $("backHome").addEventListener("click", function () { goTo("home"); });
+  document.querySelector(".crumb-root").addEventListener("click", function () { goTo("home"); });
+}
+
+
+/* ---------------------------------------------------------
+   9. BACKUP: export / import / reset
+   --------------------------------------------------------- */
+function setupBackup() {
+  // Download all your data as a .json file
+  $("exportBtn").addEventListener("click", function () {
+    const file = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(file);
+    link.download = "study-tracker-backup-" + todayString() + ".json";
+    link.click();
+  });
+
+  // Load a .json backup file
+  $("importFile").addEventListener("change", function (event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function () {
+      try {
+        const imported = JSON.parse(reader.result);
+        if (!imported.units || !imported.tasks || !imported.sessions) throw new Error("wrong file");
+        if (!imported.timetable) imported.timetable = getDefaultTimetable();
+        data = imported;
+        saveData();
+        renderAll();
+        alert("Backup loaded!");
+      } catch (error) {
+        alert("That file is not a valid backup.");
+      }
+    };
+    reader.readAsText(file);
+    event.target.value = "";
+  });
+
+  // Delete everything and start fresh
+  $("resetBtn").addEventListener("click", function () {
+    if (!confirm("This deletes ALL your units, tasks, sessions and marks. Continue?")) return;
+    data = getDefaultData();
+    saveData();
+    renderAll();
+  });
+}
+
+
+/* ---------------------------------------------------------
+   10. STUDY ASSISTANT (floating chat)
+   This is NOT a real AI. It reads your question, looks for
+   key words ("next class", "due", "average"...) and answers
+   from YOUR data. For anything else it offers a button that
+   opens Claude (a real AI) with your question already typed.
+   --------------------------------------------------------- */
+
+// Study tips the assistant can give
+const studyTips = [
+  "Use the Pomodoro method: 25 minutes of focus, then a 5 minute break. Start the Study Timer now!",
+  "After each lecture, write a 5-line summary from memory. It shows you what you didn't understand.",
+  "For programming (CCS 121), type the code yourself. Don't just read it. Small daily practice beats cramming.",
+  "Revise the hardest unit first, when your brain is fresh.",
+  "Teach a topic to a classmate. If you can explain it simply, you understand it.",
+  "Do past CAT and exam papers under a timer. It's the best practice for the real thing.",
+  "Put your phone in another room while studying. Even seeing it pulls your attention."
+];
+
+// Show one message in the chat window. who = "bot" or "user"
+function addMessage(who, text) {
+  const bubble = document.createElement("div");
+  bubble.className = "msg " + who;
+  bubble.textContent = text;          // textContent is safe: it never runs code
+  $("chatMessages").appendChild(bubble);
+  $("chatMessages").scrollTop = $("chatMessages").scrollHeight; // scroll to the newest message
+  return bubble;
+}
+
+// Add a link button under a bot message (opens in a new tab)
+function addLinkButton(bubble, label, url) {
+  const link = document.createElement("a");
+  link.className = "btn";
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.textContent = label;
+  bubble.appendChild(document.createElement("br"));
+  bubble.appendChild(link);
+}
+
+// One class as a sentence, e.g. "CCS 121 (Introduction to Programming), 8:00 AM - 10:00 AM in LAB 1, 3, 4"
+function describeClass(c) {
+  const name = unitName(c.unit);
+  return c.unit + (name ? " (" + name + ")" : "") + ", " + formatTime(c.start) + " - " + formatTime(c.end) + " in " + c.room;
+}
+
+// Find the next class from now (today or the coming days)
+function findNextClass() {
+  const allDays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const todayIndex = new Date().getDay();
+  for (let i = 0; i < 7; i++) {
+    const day = allDays[(todayIndex + i) % 7];
+    let classes = classesOn(day);
+    if (i === 0) {
+      // today: only classes that haven't ended yet
+      classes = classes.filter(function (c) { return classStatus(c) !== "past"; });
+    }
+    if (classes.length > 0) {
+      return { when: i === 0 ? "today" : i === 1 ? "tomorrow (" + day + ")" : "on " + day, cls: classes[0] };
+    }
+  }
+  return null;
+}
+
+// Work out an answer. Returns { text: "...", link: {label, url} (optional) }
+function getAnswer(question) {
+  const q = question.toLowerCase();
+
+  // Did they mention a unit code like "ccs 121" or "cir101"?
+  const unit = data.units.find(function (u) {
+    return q.replace(/\s/g, "").includes(u.code.toLowerCase().replace(/\s/g, ""));
+  });
+  if (unit) {
+    const lessons = data.timetable.filter(function (c) { return c.unit === unit.code; });
+    let text = unit.code + ": " + unit.name + "\nLecturer: " + (unit.lecturer || "not set");
+    text += lessons.length
+      ? "\nClasses:\n" + lessons.map(function (c) { return "• " + c.day + ", " + formatTime(c.start) + " - " + formatTime(c.end) + " in " + c.room; }).join("\n")
+      : "\nNo classes for this unit in your timetable.";
+    if (unit.cat !== null && unit.exam !== null) text += "\nYour mark: " + (unit.cat + unit.exam) + " (" + letterGrade(unit.cat + unit.exam) + ")";
+    return { text: text };
+  }
+
+  if (/^(hi|hello|hey|niaje|sasa|mambo)\b/.test(q)) {
+    return { text: "Hi! 👋 I can tell you your next class, what's due, your average, your hours studied, or info about a unit (try \"CCS 121\")." };
+  }
+
+  if (q.includes("tomorrow")) {
+    const allDays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const tomorrow = allDays[(new Date().getDay() + 1) % 7];
+    const classes = classesOn(tomorrow);
+    return { text: classes.length
+      ? "Tomorrow (" + tomorrow + ") you have:\n" + classes.map(function (c) { return "• " + describeClass(c); }).join("\n")
+      : "No classes tomorrow (" + tomorrow + "). 🎉" };
+  }
+
+  if (q.includes("today")) {
+    const classes = classesOn(todayName());
+    return { text: classes.length
+      ? "Today (" + todayName() + ") you have:\n" + classes.map(function (c) { return "• " + describeClass(c); }).join("\n")
+      : "No classes today." };
+  }
+
+  if (q.includes("next") || q.includes("class") || q.includes("lecture") || q.includes("venue")) {
+    const next = findNextClass();
+    if (!next) return { text: "I couldn't find any classes in your timetable." };
+    if (next.when === "today" && classStatus(next.cls) === "now") {
+      return { text: "You have a class right now:\n" + describeClass(next.cls) };
+    }
+    return { text: "Your next class is " + next.when + ":\n" + describeClass(next.cls) };
+  }
+
+  if (q.includes("due") || q.includes("task") || q.includes("assignment") || /\bcats?\b/.test(q) || q.includes("deadline") || /\bexams?\b/.test(q)) {
+    const pending = data.tasks
+      .filter(function (t) { return !t.done; })
+      .sort(function (a, b) { return a.due.localeCompare(b.due); });
+    if (pending.length === 0) return { text: "Nothing is due. Add assignments and CATs in the Tasks page so I can remind you." };
+    return { text: "You have " + pending.length + " pending:\n" + pending.slice(0, 5).map(function (t) {
+      const d = daysUntil(t.due);
+      const when = d < 0 ? "OVERDUE" : d === 0 ? "due today" : "due in " + d + " day" + (d === 1 ? "" : "s");
+      return "• " + t.title + " (" + unitCode(t.unitId) + ") " + when;
+    }).join("\n") };
+  }
+
+  if (q.includes("average") || q.includes("grade") || q.includes("gpa") || q.includes("mark")) {
+    const avg = calculateAverage();
+    return { text: avg === null
+      ? "You haven't entered any marks yet. Add your CAT and exam marks in the Grades page."
+      : "Your weighted average is " + avg.toFixed(1) + "% (" + letterGrade(avg) + "). You're on track for " + degreeClass(avg) + "." };
+  }
+
+  if (q.includes("hour") || q.includes("studied") || q.includes("progress")) {
+    let minutes = 0;
+    data.sessions.forEach(function (s) {
+      const d = daysUntil(s.date);
+      if (d <= 0 && d > -7) minutes += s.minutes;
+    });
+    return { text: "In the last 7 days you studied " + (minutes / 60).toFixed(1) + " hours." + (minutes < 300 ? " Try to reach at least 5 hours this week!" : " Great work! 💪") };
+  }
+
+  if (q.includes("tip") || q.includes("motivat") || q.includes("advice") || q.includes("how to study")) {
+    return { text: studyTips[Math.floor(Math.random() * studyTips.length)] };
+  }
+
+  if (q.includes("elearning") || q.includes("notes")) {
+    return { text: "Your saved notes are on the Notes page 📂 (tap Notes in the menu). New notes and CAT updates from lecturers are on Maseno eLearning.", link: { label: "Open eLearning ↗", url: "https://elearning.maseno.ac.ke/?redirect=0" } };
+  }
+
+  if (q.includes("help") || q.includes("what can you")) {
+    return { text: "Try asking:\n• What is my next class?\n• What do I have tomorrow?\n• What is due?\n• What is my average?\n• How many hours did I study?\n• CCS 121\n• Give me a study tip" };
+  }
+
+  // Anything else: offer to ask a real AI (Claude) in a new tab
+  return {
+    text: "I only know about your timetable, tasks and grades. For other questions (like explaining a topic), ask Claude:",
+    link: { label: "Ask Claude ↗", url: "https://claude.ai/new?q=" + encodeURIComponent(question) }
+  };
+}
+
+// Handle one question: show it, then show the answer
+function askAssistant(question) {
+  question = question.trim();
+  if (!question) return;
+  addMessage("user", question);
+  const answer = getAnswer(question);
+  const bubble = addMessage("bot", answer.text);
+  if (answer.link) addLinkButton(bubble, answer.link.label, answer.link.url);
+  $("chatMessages").scrollTop = $("chatMessages").scrollHeight; // make sure the newest message is visible
+}
+
+function setupChat() {
+  // open / close the chat window
+  $("chatToggle").addEventListener("click", function () {
+    $("chatPanel").hidden = !$("chatPanel").hidden;
+    if (!$("chatPanel").hidden) $("chatInput").focus();
+  });
+  $("chatClose").addEventListener("click", function () { $("chatPanel").hidden = true; });
+
+  // typing a question and pressing Send (or Enter)
+  $("chatForm").addEventListener("submit", function (event) {
+    event.preventDefault();
+    askAssistant($("chatInput").value);
+    $("chatInput").value = "";
+  });
+
+  // the quick question buttons
+  document.querySelectorAll(".chip-btn").forEach(function (button) {
+    button.addEventListener("click", function () { askAssistant(button.dataset.q); });
+  });
+
+  addMessage("bot", "Hi! I'm your study assistant. Ask me about your classes, tasks or grades, or tap a button below.");
+}
+
+
+/* ---------------------------------------------------------
+   11. WELCOME SCREEN & LOGIN
+   IMPORTANT: there is NO password written in this code.
+   The first time, you create your login. Only a scrambled
+   version of the password (a "hash") is saved, and only in
+   YOUR browser. Anyone can read this code, but they cannot
+   find your password in it.
+
+   Note: this is a privacy screen for your device, not bank-
+   level security. Your data never leaves your browser anyway.
+   --------------------------------------------------------- */
+const ACCOUNT_KEY = "studyTrackerAccount";   // where your username + scrambled password are saved
+const SESSION_KEY = "studyTrackerLoggedIn";  // remembers you are logged in until you close the tab
+
+// The greeting changes with the time of day
+function welcomeMessage() {
+  const hour = new Date().getHours();
+  if (hour < 5)  return { text: "Why are you up so late?", emoji: "🦉", sub: "Night owl mode. Don't forget to sleep!" };
+  if (hour < 12) return { text: "Good morning", emoji: "☀️", sub: "A fresh day to learn something new." };
+  if (hour < 17) return { text: "Good afternoon", emoji: "📚", sub: "Keep the momentum going." };
+  if (hour < 22) return { text: "Good evening", emoji: "🌙", sub: "A good time to review today's lessons." };
+  return { text: "Why are you up so late?", emoji: "🦉", sub: "Night owl mode. Don't forget to sleep!" };
+}
+
+// Read the saved account, or null if there isn't one yet
+function getAccount() {
+  try {
+    return JSON.parse(localStorage.getItem(ACCOUNT_KEY));
+  } catch (error) {
+    return null;
+  }
+}
+
+// Turn text into a scrambled "hash" (SHA-256). The same text always gives the
+// same hash, but you can't turn the hash back into the password.
+// "async" / "await" mean: wait for the browser to finish the calculation.
+async function hashText(text) {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map(function (b) { return b.toString(16).padStart(2, "0"); })
+    .join("");
+}
+
+// The clock on the welcome screen, e.g. "Tuesday 1 December · 12:30 PM"
+function updateLoginClock() {
+  const now = new Date();
+  $("loginClock").textContent =
+    now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) + " · " +
+    now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+// Hide the login screen and show the app
+function enterApp(message) {
+  try { sessionStorage.setItem(SESSION_KEY, "yes"); } catch (error) {}
+  $("loginScreen").classList.add("leaving");            // fade out (see .leaving in CSS)
+  setTimeout(function () { $("loginScreen").hidden = true; }, 400);
+  document.body.classList.remove("locked");
+  $("app").hidden = false;
+  renderAll();
+  if (message) toast(message);
+}
+
+function setupLogin() {
+  // Already logged in during this visit? Go straight to the app.
+  let loggedIn = false;
+  try { loggedIn = sessionStorage.getItem(SESSION_KEY) === "yes"; } catch (error) {}
+  if (loggedIn && getAccount()) {
+    $("loginScreen").hidden = true;
+    document.body.classList.remove("locked");
+    $("app").hidden = false;
+    return;
+  }
+
+  // Greeting + live clock
+  const welcome = welcomeMessage();
+  $("loginGreeting").textContent = welcome.text;
+  $("loginEmoji").textContent = welcome.emoji;
+  $("loginSub").textContent = welcome.sub;
+  updateLoginClock();
+  setInterval(updateLoginClock, 1000);
+
+  const account = getAccount();
+  const firstTime = account === null;
+  if (firstTime) {
+    // First visit on this device: create the login
+    $("loginUser").value = "_userissams";
+    $("loginPass").autocomplete = "new-password";
+    $("loginBtn").textContent = "Create my login →";
+    $("loginNote").textContent = "First time on this device: choose your password (at least 6 characters). It is saved only on this device, in scrambled form, never in the website's code.";
+    $("forgotBtn").hidden = true;
+  } else {
+    $("loginUser").value = account.user;
+    $("loginNote").textContent = "Your login is saved only on this device.";
+  }
+
+  // Show / hide the password
+  $("showPass").addEventListener("click", function () {
+    const hidden = $("loginPass").type === "password";
+    $("loginPass").type = hidden ? "text" : "password";
+    this.textContent = hidden ? "Hide" : "Show";
+  });
+
+  $("loginForm").addEventListener("submit", async function (event) {
+    event.preventDefault();
+    const user = $("loginUser").value.trim();
+    const pass = $("loginPass").value;
+    $("loginError").textContent = "";
+
+    if (!window.crypto || !crypto.subtle) {
+      $("loginError").textContent = "Your browser can't do this here. Open the site from its https:// link in Chrome or Edge.";
+      return;
+    }
+    const hash = await hashText(user + ":" + pass);
+
+    if (firstTime) {
+      if (pass.length < 6) {
+        $("loginError").textContent = "Please use at least 6 characters.";
+        return;
+      }
+      try { localStorage.setItem(ACCOUNT_KEY, JSON.stringify({ user: user, hash: hash })); } catch (error) {}
+      enterApp("Login created. Welcome, " + user + "! 🎉");
+    } else if (user === account.user && hash === account.hash) {
+      enterApp("Welcome back, " + user + "! 👋");
+    } else {
+      $("loginError").textContent = "Wrong username or password. Try again.";
+      $("loginPass").value = "";
+      $("loginCard").classList.remove("shake");
+      void $("loginCard").offsetWidth;          // restart the shake animation
+      $("loginCard").classList.add("shake");
+    }
+  });
+
+  // Forgot password: remove the saved login (your units, tasks and marks stay)
+  $("forgotBtn").addEventListener("click", function () {
+    if (!confirm("Reset your login on this device? Your units, tasks and marks are kept. You'll create a new password.")) return;
+    try { localStorage.removeItem(ACCOUNT_KEY); } catch (error) {}
+    location.reload();
+  });
+}
+
+function logout() {
+  try { sessionStorage.removeItem(SESSION_KEY); } catch (error) {}
+  location.reload();   // reload the page: the welcome screen appears again
+}
+
+function setupLogout() {
+  $("logoutBtn").addEventListener("click", logout);   // the menu button
+  $("logoutTile").addEventListener("click", logout);  // the tile on the Home page
+}
+
+
+/* ---------------------------------------------------------
+   12. LIVELY EXTRAS
+   Dark mode, pop-up messages (toasts), confetti, and the
+   clickable stat cards on the Dashboard.
+   --------------------------------------------------------- */
+
+// --- Light / dark mode ---
+function setTheme(theme) {
+  if (theme === "dark") {
+    document.documentElement.dataset.theme = "dark";   // CSS: html[data-theme="dark"]
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+  try { localStorage.setItem("studyTrackerTheme", theme); } catch (error) {}
+  // the colour of the phone's top status bar follows light / dark mode
+  document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#121a11" : "#ffffff";
+  // every theme button shows what it will switch TO
+  document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
+    // the icon and the word are in separate <span>s so phones can show just the icon
+    button.innerHTML = theme === "dark"
+      ? '<span class="theme-icon">☀️</span><span class="theme-label">Light</span>'
+      : '<span class="theme-icon">🌙</span><span class="theme-label">Dark</span>';
+    button.title = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+  });
+}
+
+function setupTheme() {
+  const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  setTheme(current);
+  document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      const isDark = document.documentElement.dataset.theme === "dark";
+      setTheme(isDark ? "light" : "dark");
+    });
+  });
+}
+
+// --- Toast: a small message that pops up for 2 seconds ---
+let toastTimer = null;
+function toast(message) {
+  $("toast").textContent = message;
+  $("toast").classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { $("toast").classList.remove("show"); }, 2200);
+}
+
+// --- Confetti: 40 small coloured pieces that fall down the screen ---
+function confetti() {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const colours = ["#8fd36b", "#1f6b14", "#f4c46a", "#dcebb8", "#4a90e2", "#ff8a7a"];
+  for (let i = 0; i < 40; i++) {
+    const piece = document.createElement("span");
+    piece.className = "confetti";
+    piece.style.left = Math.random() * 100 + "vw";
+    piece.style.background = colours[i % colours.length];
+    piece.style.animationDuration = 1.2 + Math.random() * 1 + "s";
+    piece.style.animationDelay = Math.random() * 0.3 + "s";
+    document.body.appendChild(piece);
+    setTimeout(function () { piece.remove(); }, 2600);
+  }
+}
+
+// --- Clicking a Home tile or a Dashboard stat card (anything with data-go) opens its page ---
+function goTo(section) {
+  document.querySelector('button.nav-btn[data-section="' + section + '"]').click();
+}
+function setupStatCards() {
+  document.querySelectorAll("[data-go]").forEach(function (card) {
+    card.addEventListener("click", function () { goTo(card.dataset.go); });
+  });
+}
+
+
+/* ---------------------------------------------------------
+   13. INSTALL AS AN APP (PWA = Progressive Web App)
+   - registers sw.js (saves the app's files so it works offline)
+   - shows "📲 Install app" buttons until the app is installed
+   --------------------------------------------------------- */
+let installPrompt = null;   // Chrome gives us this when the app can be installed
+
+// true when you are using the installed app (not a browser tab)
+function isInstalledApp() {
+  return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+}
+
+function showInstallButtons(show) {
+  document.querySelectorAll(".install-trigger").forEach(function (button) { button.hidden = !show; });
+}
+
+function setupInstall() {
+  // 1. Register the service worker (only works on https:// websites, like GitHub Pages)
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    navigator.serviceWorker.register("sw.js").catch(function (error) {
+      console.log("Service worker not registered:", error);
+    });
+  }
+
+  // 2. Already installed? Then no install buttons.
+  if (isInstalledApp()) return;
+  showInstallButtons(true);
+
+  // 3. Chrome / Edge / Samsung Internet tell us when the app can be installed
+  window.addEventListener("beforeinstallprompt", function (event) {
+    event.preventDefault();      // don't show the browser's own small banner...
+    installPrompt = event;       // ...keep it for when you press our button
+    showInstallButtons(true);
+  });
+
+  // 4. Pressing an "Install app" button
+  document.querySelectorAll(".install-trigger").forEach(function (button) {
+    button.addEventListener("click", async function () {
+      if (installPrompt) {
+        installPrompt.prompt();                        // the phone asks "Install Study Tracker?"
+        const choice = await installPrompt.userChoice;
+        if (choice.outcome === "accepted") toast("Installing… look for the icon on your home screen 🎉");
+        installPrompt = null;
+      } else if (/iphone|ipad|ipod/i.test(navigator.userAgent)) {
+        alert("On iPhone: open this site in Safari, tap the Share button (square with an arrow), then 'Add to Home Screen'.");
+      } else {
+        alert("To install: open this site in Chrome, tap the ⋮ menu (top right), then 'Install app' or 'Add to Home screen'.");
+      }
+    });
+  });
+
+  // 5. Installed! Hide the buttons.
+  window.addEventListener("appinstalled", function () {
+    showInstallButtons(false);
+    toast("App installed! Open it from your home screen 🎉");
+  });
+}
+
+
+/* ---------------------------------------------------------
+   14. REMINDERS (phone notifications)
+   - 30 minutes before every class
+   - on the day before, and the day of, a CAT / exam / assignment
+   - when something is overdue (once a day)
+   The app checks every minute while it is open or running in
+   the background. Edit the messages below as you like!
+   {unit} {time} {room} {mins} {task} are filled in for you.
+   --------------------------------------------------------- */
+const REMIND_KEY = "studyTrackerReminders";    // "on" when reminders are turned on
+const NOTIFIED_KEY = "studyTrackerNotified";   // remembers which reminders were already sent
+
+const broMessages = {
+  // any class
+  classSoon: [
+    "Yo bro 😂 {unit} starts at {time} in {room}. That's {mins} mins! Get your lazy ass up and MOVE 🏃‍♂️💨",
+    "Msee wake the fuckin' up 😤 {unit} in {mins} mins ({time}, {room}). Lecturer ain't waiting for you!",
+    "Buda, {unit} ni saa {time} pale {room} 📍 Stop scrolling TikTok and go 😂",
+    "Damn bro ⏰ {unit} at {time} in {room}. Brush your teeth, you still smell like yesterday 😂"
+  ],
+  // classes before 9am
+  earlyClass: [
+    "Bro I KNOW it's early 😩 but {unit} starts {time} in {room}. Wake the hell up, {mins} mins left!!",
+    "RISE AND GRIND msee ☀️ {unit} at {time} in {room}. Blanket won't give you a degree 😂",
+    "Oya oya get up!! 🛏️❌ {unit} at {time}, {room}. If you snooze one more time, I'm telling your mum 😂"
+  ],
+  // classes from 4pm
+  eveningClass: [
+    "Evening class bro 🌆 {unit} at {time} in {room}. Leave the plot NOW, no excuses 😂",
+    "Maze, the day ain't over 😂 {unit} at {time} in {room}. Drop the PS controller and go 🎮❌",
+    "Yo! {unit} in {mins} mins ({time}, {room}). Supper can wait, your GPA can't 😂🍛"
+  ],
+  catToday: [
+    "🚨 CAT ALERT 🚨 {task} ({unit}) is TODAY bro. Hope you read something 😂📚",
+    "Msee it's D-DAY 💀 {task} for {unit} is TODAY. Pens ready, brain on, let's GOOO 🔥"
+  ],
+  catTomorrow: [
+    "Bro {task} ({unit}) is TOMORROW 😳 Open those notes tonight or cry tomorrow 😭",
+    "Heads up buda 📢 {task} for {unit} is tomorrow. No Netflix tonight, deal? 😂"
+  ],
+  assignmentToday: [
+    "Yo! {task} ({unit}) is due TODAY. Submit that thing before the lecturer roasts you 🔥",
+    "Damn bro ⏳ {task} for {unit} is due TODAY. Finish it, don't copy-paste from your friend 😂"
+  ],
+  assignmentTomorrow: [
+    "Bro {task} ({unit}) is due TOMORROW. Don't be that guy submitting at 11:59pm 😂",
+    "Msee, {task} for {unit} is due tomorrow 📄 Start NOW, future you will thank you 🙏"
+  ],
+  overdue: [
+    "Damn bro 💀 {task} ({unit}) is OVERDUE. Go beg the lecturer 😂🙏",
+    "Ayaya 😬 {task} for {unit} is late. Submit it ASAP before it becomes a ZERO!"
+  ]
+};
+
+// pick a random message from a list
+function pick(list) {
+  return list[Math.floor(Math.random() * list.length)];
+}
+
+// put the real details into a message: "{unit}" -> "CCS 121"
+function fillIn(text, values) {
+  return text.replace(/\{(\w+)\}/g, function (match, key) {
+    return values[key] !== undefined ? values[key] : match;
+  });
+}
+
+// "08:30" -> 510 (minutes since midnight), easy to subtract
+function minutesOfDay(time) {
+  const parts = time.split(":");
+  return Number(parts[0]) * 60 + Number(parts[1]);
+}
+
+function remindersOn() {
+  try { return localStorage.getItem(REMIND_KEY) === "on"; } catch (error) { return false; }
+}
+
+// remember which reminders were sent, so each one comes only ONCE
+function alreadySent(key) {
+  try { return key in JSON.parse(localStorage.getItem(NOTIFIED_KEY) || "{}"); } catch (error) { return false; }
+}
+function markSent(key) {
+  try {
+    const sent = JSON.parse(localStorage.getItem(NOTIFIED_KEY) || "{}");
+    sent[key] = todayString();
+    // forget reminders older than 3 days, so the list doesn't grow forever
+    Object.keys(sent).forEach(function (k) { if (daysUntil(sent[k]) < -3) delete sent[k]; });
+    localStorage.setItem(NOTIFIED_KEY, JSON.stringify(sent));
+  } catch (error) {}
+}
+
+// Show a notification on the phone (and a pop-up message inside the app)
+async function sendNotification(title, body) {
+  toast(title);
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const options = {
+    body: body,
+    icon: "images/icon-192.png",
+    badge: "images/icon-192.png",
+    vibrate: [200, 100, 200, 100, 300],   // buzz buzz buzzzz
+    tag: title                            // the same reminder twice replaces itself instead of stacking
+  };
+  try {
+    // phones need the service worker to show notifications
+    const registration = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (registration) {
+      await registration.showNotification(title, options);
+      return;
+    }
+  } catch (error) {}
+  try { new Notification(title, options); } catch (error) {}   // laptops can show them directly
+}
+
+// Runs every minute: is anything coming up?
+function checkReminders() {
+  if (!remindersOn() || !data) return;
+  const now = new Date();
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const today = todayString();
+
+  // 1. Classes starting in the next 30 minutes
+  classesOn(todayName()).forEach(function (c) {
+    const minsLeft = minutesOfDay(c.start) - nowMinutes;
+    if (minsLeft <= 0 || minsLeft > 30) return;
+    const key = "class:" + c.id + ":" + today;
+    if (alreadySent(key)) return;
+    markSent(key);
+    const hour = Number(c.start.split(":")[0]);
+    const list = hour < 9 ? broMessages.earlyClass : hour >= 16 ? broMessages.eveningClass : broMessages.classSoon;
+    sendNotification(
+      "⏰ " + c.unit + " in " + minsLeft + " min · " + formatTime(c.start),
+      fillIn(pick(list), { unit: c.unit, time: formatTime(c.start), room: c.room, mins: minsLeft })
+    );
+  });
+
+  // 2. CATs, exams and assignments (from 7am, not in the middle of the night 😂)
+  if (now.getHours() < 7) return;
+  data.tasks.filter(function (t) { return !t.done; }).forEach(function (t) {
+    const days = daysUntil(t.due);
+    const isCat = /cat|exam/i.test(t.type);
+    let list, when;
+    if (days === 0)      { list = isCat ? broMessages.catToday : broMessages.assignmentToday; when = "TODAY"; }
+    else if (days === 1) { list = isCat ? broMessages.catTomorrow : broMessages.assignmentTomorrow; when = "tomorrow"; }
+    else if (days < 0)   { list = broMessages.overdue; when = "OVERDUE"; }
+    else return;          // more than a day away: no reminder yet
+    const key = "task:" + t.id + ":" + when + ":" + today;
+    if (alreadySent(key)) return;
+    markSent(key);
+    sendNotification(
+      (isCat ? "📝 " : "📚 ") + t.title + " · " + when,
+      fillIn(pick(list), { task: t.title, unit: unitCode(t.unitId) })
+    );
+  });
+}
+
+function showReminderState() {
+  const on = remindersOn() && "Notification" in window && Notification.permission === "granted";
+  $("remindOn").hidden = on;
+  $("remindStatus").hidden = !on;
+}
+
+function setupReminders() {
+  // "Turn on reminders": the phone asks "Allow notifications?"
+  $("remindOn").addEventListener("click", async function () {
+    if (!("Notification" in window)) {
+      alert("This browser can't show notifications. On iPhone, install the app first (Share → Add to Home Screen), then open it from the home screen.");
+      return;
+    }
+    const answer = await Notification.requestPermission();
+    if (answer !== "granted") {
+      alert("Notifications are blocked 😢 To allow them: tap the 🔒 or ⋮ next to the address → Site settings → Notifications → Allow. Then press the button again.");
+      return;
+    }
+    try { localStorage.setItem(REMIND_KEY, "on"); } catch (error) {}
+    showReminderState();
+    sendNotification("🔔 Reminders are ON", "Aight bro, I got you 😎 I'll shout at you 30 mins before every class, and remind you about CATs and assignments. No more excuses 😂");
+    checkReminders();
+  });
+
+  // "Send a test": shows what a class reminder looks like
+  $("remindTest").addEventListener("click", function () {
+    const next = findNextClass();
+    const c = next ? next.cls : { unit: "CCS 121", start: "08:00", room: "LAB 1, 3, 4" };
+    sendNotification(
+      "⏰ TEST · " + c.unit + " at " + formatTime(c.start),
+      fillIn(pick(broMessages.classSoon), { unit: c.unit, time: formatTime(c.start), room: c.room, mins: 30 })
+    );
+  });
+
+  $("remindOff").addEventListener("click", function () {
+    try { localStorage.setItem(REMIND_KEY, "off"); } catch (error) {}
+    showReminderState();
+    toast("Reminders off. Don't blame me if you miss class 😂");
+  });
+
+  showReminderState();
+  checkReminders();
+  setInterval(checkReminders, 60 * 1000);   // check every minute
+  // also check straight away when you come back to the app
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) checkReminders(); });
+}
+
+
+/* ---------------------------------------------------------
+   15. NOTES (lecture notes saved by unit)
+   PDFs and photos are too big for localStorage (only ~5 MB),
+   so they go into IndexedDB: the browser's storage for big
+   files. Each note is saved like this:
+     { id, unit: "CCS 121", name, type, size, added, file }
+   Everything stays on THIS device (it is not uploaded anywhere).
+   --------------------------------------------------------- */
+const NOTES_DB = "studyTrackerNotes";
+let chosenNoteUnit = null;     // the unit picked in the "Add notes" pop-up
+let openNotesUnit = null;      // the unit whose notes are shown on the Notes page
+
+// --- Small helpers to talk to IndexedDB (they return Promises) ---
+function openNotesDB() {
+  return new Promise(function (resolve, reject) {
+    const request = indexedDB.open(NOTES_DB, 1);
+    // runs the very first time: create the "notes" storage
+    request.onupgradeneeded = function () {
+      request.result.createObjectStore("notes", { keyPath: "id" });
+    };
+    request.onsuccess = function () { resolve(request.result); };
+    request.onerror = function () { reject(request.error); };
+  });
+}
+
+// mode = "readonly" (just reading) or "readwrite" (saving / deleting)
+async function notesDo(mode, action) {
+  const db = await openNotesDB();
+  return new Promise(function (resolve, reject) {
+    const store = db.transaction("notes", mode).objectStore("notes");
+    const request = action(store);
+    request.onsuccess = function () { resolve(request.result); };
+    request.onerror = function () { reject(request.error); };
+  });
+}
+
+function getAllNotes() { return notesDo("readonly", function (store) { return store.getAll(); }); }
+function getNote(id)   { return notesDo("readonly", function (store) { return store.get(id); }); }
+function putNote(note) { return notesDo("readwrite", function (store) { return store.put(note); }); }
+function removeNote(id) { return notesDo("readwrite", function (store) { return store.delete(id); }); }
+
+// "2400000" -> "2.3 MB"
+function prettySize(bytes) {
+  if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + " KB";
+  return (bytes / 1024 / 1024).toFixed(1) + " MB";
+}
+
+// an icon for each kind of file
+function fileIcon(type, name) {
+  if (type === "application/pdf" || /\.pdf$/i.test(name)) return "📄";
+  if (type.startsWith("image/")) return "🖼️";
+  if (/\.pptx?$/i.test(name)) return "📊";
+  return "📝";
+}
+
+// --- The Notes page ---
+async function renderNotes() {
+  let notes = [];
+  try { notes = await getAllNotes(); } catch (error) { console.log("Notes storage not available:", error); }
+
+  // how many files per unit
+  const counts = {};
+  notes.forEach(function (n) { counts[n.unit] = (counts[n.unit] || 0) + 1; });
+  $("tileNotes").textContent = notes.length ? notes.length + " file" + (notes.length === 1 ? "" : "s") + " saved" : "Lecture notes by unit";
+
+  // Part 1: the unit cards
+  let html = "";
+  data.units.forEach(function (u) {
+    const count = counts[u.code] || 0;
+    html += '<button type="button" class="unit-card' + (count ? "" : " empty-unit") + '" data-unit="' + escapeHTML(u.code) + '">' +
+      "<strong>" + escapeHTML(u.code) + "</strong>" +
+      '<span class="meta">' + escapeHTML(u.name) + "</span>" +
+      '<span class="count">' + (count ? "📂 " + count + " file" + (count === 1 ? "" : "s") : "No notes yet") + "</span>" +
+      "</button>";
+  });
+  $("notesUnitGrid").innerHTML = html;
+  document.querySelectorAll("#notesUnitGrid .unit-card").forEach(function (card) {
+    card.addEventListener("click", function () { showUnitNotes(card.dataset.unit); });
+  });
+
+  // Part 2: the list for the chosen unit
+  $("notesUnitsView").hidden = openNotesUnit !== null;
+  $("notesListView").hidden = openNotesUnit === null;
+  if (openNotesUnit) {
+    const list = notes
+      .filter(function (n) { return n.unit === openNotesUnit; })
+      .sort(function (a, b) { return b.added.localeCompare(a.added); });   // newest first
+    $("notesListTitle").textContent = openNotesUnit + " notes";
+    $("notesListSub").textContent = unitName(openNotesUnit) + " · " + list.length + " file" + (list.length === 1 ? "" : "s");
+    if (list.length === 0) {
+      $("notesList").innerHTML = '<li class="empty">No notes for this unit yet. Tap "➕ Add notes" above.</li>';
+    } else {
+      let items = "";
+      list.forEach(function (n) {
+        items += '<li class="note-row" data-id="' + n.id + '">' +
+          '<span class="note-icon">' + fileIcon(n.type, n.name) + "</span>" +
+          '<div class="grow"><div class="title">' + escapeHTML(n.name) + "</div>" +
+          '<div class="meta">' + prettySize(n.size) + " · added " + n.added.slice(0, 10) + "</div></div>" +
+          '<button class="icon-btn" title="Delete" data-delete="' + n.id + '">✕</button>' +
+          "</li>";
+      });
+      $("notesList").innerHTML = items;
+    }
+  }
+
+  // how much space the notes use
+  if (navigator.storage && navigator.storage.estimate) {
+    const estimate = await navigator.storage.estimate();
+    $("notesStorage").textContent = notes.length ? "Using " + prettySize(estimate.usage || 0) + " on this device" : "";
+  }
+}
+
+function showUnitNotes(code) {
+  openNotesUnit = code;
+  renderNotes();
+  window.scrollTo(0, 0);
+}
+
+// --- The "Add notes" pop-up ---
+function openAddNotes(presetUnit) {
+  chosenNoteUnit = null;
+  $("noteFiles").value = "";
+  $("noteChosenFiles").innerHTML = "";
+  $("noteSave").disabled = true;
+
+  // Step 1: a button for every unit
+  let html = "";
+  data.units.forEach(function (u) {
+    html += '<button type="button" class="unit-card" data-unit="' + escapeHTML(u.code) + '">' +
+      "<strong>" + escapeHTML(u.code) + "</strong>" +
+      '<span class="meta">' + escapeHTML(u.name) + "</span></button>";
+  });
+  $("noteUnitChoices").innerHTML = html;
+  document.querySelectorAll("#noteUnitChoices .unit-card").forEach(function (card) {
+    card.addEventListener("click", function () { chooseNoteUnit(card.dataset.unit); });
+  });
+
+  $("noteModal").hidden = false;
+  if (presetUnit) chooseNoteUnit(presetUnit);      // already inside a unit? skip step 1
+  else { $("noteStep1").hidden = false; $("noteStep2").hidden = true; }
+}
+
+// Step 2: the unit is chosen, now pick the files
+function chooseNoteUnit(code) {
+  chosenNoteUnit = code;
+  $("noteChosenUnit").textContent = code;
+  $("noteChosenName").textContent = unitName(code);
+  $("noteStep1").hidden = true;
+  $("noteStep2").hidden = false;
+}
+
+function closeAddNotes() { $("noteModal").hidden = true; }
+
+async function saveChosenNotes() {
+  const files = Array.from($("noteFiles").files);
+  if (!chosenNoteUnit || files.length === 0) return;
+  $("noteSave").disabled = true;
+  $("noteSave").textContent = "Saving…";
+  try {
+    // ask the browser to keep our files safe (not delete them when space is low)
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+    for (const file of files) {
+      await putNote({
+        id: makeId(),
+        unit: chosenNoteUnit,
+        name: file.name,
+        type: file.type || "",
+        size: file.size,
+        added: new Date().toISOString(),
+        file: file                  // the actual PDF / photo
+      });
+    }
+    closeAddNotes();
+    toast("Saved " + files.length + " file" + (files.length === 1 ? "" : "s") + " to " + chosenNoteUnit + " ✓");
+    showUnitNotes(chosenNoteUnit);
+  } catch (error) {
+    alert("Couldn't save the notes 😢 Your phone may be out of storage space. (" + error.message + ")");
+  }
+  $("noteSave").textContent = "Save notes";
+}
+
+// --- The reader: shows PDFs and photos inside the app ---
+let viewerUrl = null;
+let viewerZoom = 100;     // percent
+
+async function openNote(id) {
+  const note = await getNote(id);
+  if (!note) return;
+  viewerUrl = URL.createObjectURL(note.file);     // a temporary link to the saved file
+  $("viewerTitle").textContent = note.name;
+  $("viewerDownload").href = viewerUrl;
+  $("viewerDownload").download = note.name;
+  viewerZoom = 100;
+  $("noteViewer").hidden = false;
+  document.body.style.overflow = "hidden";
+  const body = $("viewerBody");
+
+  if (note.type.startsWith("image/")) {
+    body.innerHTML = '<div class="viewer-pages"><img alt=""></div>';
+    body.querySelector("img").src = viewerUrl;
+  } else if (note.type === "application/pdf" || /\.pdf$/i.test(note.name)) {
+    body.innerHTML = '<div class="viewer-pages"></div><p class="viewer-message" id="pdfStatus">Opening PDF…</p>';
+    try {
+      await showPdf(note.file, body.querySelector(".viewer-pages"));
+    } catch (error) {
+      $("pdfStatus").innerHTML = "Couldn't open this PDF here 😢 (" + escapeHTML(error.message) + ").<br>" +
+        '<a class="btn" href="' + viewerUrl + '" download="' + escapeHTML(note.name) + '">Open it on your phone ⬇️</a>';
+    }
+  } else {
+    body.innerHTML = '<div class="viewer-message"><p>Word and PowerPoint files can\'t be shown inside the app.</p>' +
+      '<a class="btn" href="' + viewerUrl + '" download="' + escapeHTML(note.name) + '">Open with another app ⬇️</a></div>';
+  }
+}
+
+function closeNote() {
+  $("noteViewer").hidden = true;
+  $("viewerBody").innerHTML = "";
+  document.body.style.overflow = "";
+  if (viewerUrl) URL.revokeObjectURL(viewerUrl);   // free the memory
+  viewerUrl = null;
+}
+
+function setZoom(change) {
+  viewerZoom = Math.min(300, Math.max(60, viewerZoom + change));
+  const pages = document.querySelector(".viewer-pages");
+  if (pages) pages.style.maxWidth = viewerZoom === 100 ? "" : (900 * viewerZoom / 100) + "px";
+  if (pages) pages.style.width = viewerZoom + "%";
+}
+
+// PDF.js is a free library (by Mozilla) that draws PDF pages. We only load it when needed.
+const PDFJS_URL = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+const PDFJS_WORKER_URL = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  return new Promise(function (resolve, reject) {
+    const script = document.createElement("script");
+    script.src = PDFJS_URL;
+    script.onload = function () {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+      resolve(window.pdfjsLib);
+    };
+    script.onerror = function () { reject(new Error("no internet to load the PDF reader the first time")); };
+    document.head.appendChild(script);
+  });
+}
+
+async function showPdf(file, container) {
+  const pdfjsLib = await loadPdfJs();
+  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+    if ($("noteViewer").hidden) return;              // reader was closed: stop drawing
+    $("pdfStatus").textContent = "Loading page " + pageNumber + " of " + pdf.numPages + "…";
+    const page = await pdf.getPage(pageNumber);
+    // draw sharp on phones: scale to the screen width x pixel density
+    const width = Math.min(container.clientWidth || 800, 900);
+    const scale = (width / page.getViewport({ scale: 1 }).width) * (window.devicePixelRatio || 1);
+    const viewport = page.getViewport({ scale: scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    container.appendChild(canvas);
+    await page.render({ canvasContext: canvas.getContext("2d"), viewport: viewport }).promise;
+  }
+  $("pdfStatus").textContent = pdf.numPages + " page" + (pdf.numPages === 1 ? "" : "s") + " · happy reading 📖";
+}
+
+function setupNotes() {
+  // "➕ Add notes": if a unit is open, add straight to it; otherwise ask which unit
+  $("addNoteBtn").addEventListener("click", function () { openAddNotes(openNotesUnit); });
+  $("noteModalClose").addEventListener("click", closeAddNotes);
+  $("noteModal").addEventListener("click", function (event) { if (event.target === this) closeAddNotes(); });
+  $("noteChangeUnit").addEventListener("click", function () {
+    $("noteStep1").hidden = false;
+    $("noteStep2").hidden = true;
+  });
+
+  // show the chosen files before saving
+  $("noteFiles").addEventListener("change", function () {
+    const files = Array.from(this.files);
+    $("noteChosenFiles").innerHTML = files.map(function (f) {
+      return '<li><span class="note-icon">' + fileIcon(f.type, f.name) + '</span><div class="grow"><div class="title">' +
+        escapeHTML(f.name) + '</div><div class="meta">' + prettySize(f.size) + "</div></div></li>";
+    }).join("");
+    $("noteSave").disabled = files.length === 0;
+  });
+  $("noteSave").addEventListener("click", saveChosenNotes);
+
+  $("notesBack").addEventListener("click", function () { openNotesUnit = null; renderNotes(); });
+
+  // tap a note to read it, ✕ to delete it
+  $("notesList").addEventListener("click", async function (event) {
+    const del = event.target.closest("[data-delete]");
+    if (del) {
+      if (!confirm("Delete this file from your notes?")) return;
+      await removeNote(del.dataset.delete);
+      toast("Note deleted");
+      renderNotes();
+      return;
+    }
+    const row = event.target.closest(".note-row");
+    if (row) openNote(row.dataset.id);
+  });
+
+  // the reader's buttons
+  $("viewerClose").addEventListener("click", closeNote);
+  $("zoomIn").addEventListener("click", function () { setZoom(25); });
+  $("zoomOut").addEventListener("click", function () { setZoom(-25); });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") { closeNote(); closeAddNotes(); }
+  });
+}
+
+
+/* ---------------------------------------------------------
+   16. START THE APP
+   renderAll() redraws every part of the page from "data".
+   We call it whenever something changes.
+   --------------------------------------------------------- */
+function renderAll() {
+  fillUnitDropdowns();
+  renderUnits();
+  renderTasks();
+  renderSessions();
+  renderGrades();
+  renderTimetable();
+  renderTodayClasses();
+  renderDashboard();
+  renderHome();
+  renderNotes();
+}
+
+// Redraw the timetable every minute so "Now" and faded classes stay correct
+setInterval(function () {
+  renderTimetable();
+  renderTodayClasses();
+}, 60 * 1000);
+
+data = loadData();
+setupNavigation();
+setupUnitForm();
+setupTaskForm();
+setupTimer();
+setupBackup();
+setupTimetableForm();
+setupChat();
+setupTheme();
+setupStatCards();
+setupLogout();
+setupHome();
+setupInstall();
+setupReminders();
+setupNotes();
+$("taskDue").value = todayString();
+renderAll();
+setupLogin();   // shows the welcome screen (or goes straight in if already logged in)

@@ -16,9 +16,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap">
-  <!-- "?v=6" is a version number. Change it (v=7, v=8...) every time you update the CSS or JS,
+  <!-- "?v=7" is a version number. Change it (v=8, v=9...) every time you update the CSS or JS,
        so browsers download the new file instead of using an old saved copy. -->
-  <link rel="stylesheet" href="css/style.css?v=6">
+  <link rel="stylesheet" href="css/style.css?v=7">
   <!-- Apply your saved light/dark choice straight away, so the page doesn't flash white -->
   <script>
     try { if (localStorage.getItem("studyTrackerTheme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}
@@ -60,7 +60,7 @@
     <aside class="sidebar">
       <div class="brand">
         <img src="images/logo.svg" alt="Logo" class="logo">
-        <span class="brand-name">_userissams</span>
+        <span class="brand-name">Study Tracker</span>
       </div>
 
       <!-- Light / dark mode switch -->
@@ -75,6 +75,7 @@
         <button class="nav-btn nav-extra" data-section="units" style="--accent:#2563eb"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5"/></svg><span>Units</span></button>
         <button class="nav-btn" data-section="timetable" style="--accent:#7c3aed"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Timetable</span></button>
         <button class="nav-btn" data-section="tasks" style="--accent:#ea580c"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l2 2 3-3M4 13l2 2 3-3M12 7h8M12 14h8M12 20h8"/></svg><span>Tasks</span></button>
+        <button class="nav-btn" data-section="notes" style="--accent:#4f46e5"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg><span>Notes</span></button>
         <button class="nav-btn" data-section="timer" style="--accent:#0891b2"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span><span class="hide-phone">Study </span>Timer</span></button>
         <button class="nav-btn" data-section="grades" style="--accent:#db2777"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Grades</span></button>
         <!-- A normal link (not a button): opens Maseno eLearning in a new tab -->
@@ -102,7 +103,7 @@
       <header class="topline">
         <!-- "← Home" button: hidden on the Home page itself -->
         <button type="button" class="back-btn" id="backHome" hidden>← Home</button>
-        <span class="crumb-root">_userissams</span>
+        <span class="crumb-root">Study Tracker</span>
         <span class="crumb-sep">›</span>
         <span class="crumb" id="crumb">Home</span>
         <span class="semester">Semester 1 · 2026/2027</span>
@@ -141,6 +142,9 @@
         </button>
         <button type="button" class="tile" data-go="tasks" style="--accent:#ea580c">
           <span class="tile-icon">✅</span><span class="tile-title">Tasks</span><span class="tile-info" id="tileTasks"></span>
+        </button>
+        <button type="button" class="tile" data-go="notes" style="--accent:#4f46e5">
+          <span class="tile-icon">📂</span><span class="tile-title">Notes</span><span class="tile-info" id="tileNotes">Lecture notes by unit</span>
         </button>
         <button type="button" class="tile" data-go="timer" style="--accent:#0891b2">
           <span class="tile-icon">⏱️</span><span class="tile-title">Study Timer</span><span class="tile-info" id="tileTimer"></span>
@@ -269,6 +273,34 @@
       <ul class="list card" id="taskList"></ul>
     </section>
 
+    <!-- ===== NOTES (lecture notes saved by unit) ===== -->
+    <section id="notes" class="section">
+      <h2>My notes</h2>
+      <p class="hint">Save the notes your lecturers send (PDFs or photos) under each unit, and read them right here. They are saved on this device.</p>
+      <div class="notes-actions">
+        <button type="button" class="btn" id="addNoteBtn">➕ Add notes</button>
+        <span class="hint" id="notesStorage"></span>
+      </div>
+
+      <!-- Part 1: choose a unit to see its notes -->
+      <div id="notesUnitsView">
+        <h3 class="notes-heading">Which unit's notes do you want to read?</h3>
+        <div class="unit-grid" id="notesUnitGrid"></div>
+      </div>
+
+      <!-- Part 2: the notes of the chosen unit -->
+      <div class="card" id="notesListView" hidden>
+        <div class="notes-list-head">
+          <button type="button" class="back-btn" id="notesBack">← All units</button>
+          <div>
+            <h3 id="notesListTitle"></h3>
+            <p class="hint" id="notesListSub"></p>
+          </div>
+        </div>
+        <ul class="list" id="notesList"></ul>
+      </div>
+    </section>
+
     <!-- ===== STUDY TIMER ===== -->
     <section id="timer" class="section">
       <h2>Study timer</h2>
@@ -313,6 +345,21 @@
         </table>
       </div>
       <div class="card summary" id="gradeSummary"></div>
+
+      <!-- GPA chart: one bar per unit (total mark out of 100) -->
+      <div class="card">
+        <div class="gpa-head">
+          <div>
+            <h3>Your marks at a glance</h3>
+            <p class="hint">Each bar is a unit's total out of 100. The thin lines mark 40, 50, 60 and 70, where grades D, C, B and A start. Tap a bar for details.</p>
+          </div>
+          <div class="gpa-tile">
+            <span class="gpa-num" id="gpaNum">–</span>
+            <span class="gpa-label">GPA (out of 4.0)</span>
+          </div>
+        </div>
+        <div class="gpa-chart" id="gpaChart"></div>
+      </div>
     </section>
 
   </main>
@@ -356,9 +403,51 @@
     </form>
   </div>
 
+  <!-- ===== POP-UP: ADD NOTES (step 1: choose unit, step 2: choose files) ===== -->
+  <div class="modal" id="noteModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="noteModalTitle">
+      <button type="button" class="icon-btn modal-close" id="noteModalClose" aria-label="Close">✕</button>
+
+      <!-- Step 1 -->
+      <div id="noteStep1">
+        <h3 id="noteModalTitle">Which unit are these notes for?</h3>
+        <div class="unit-grid small" id="noteUnitChoices"></div>
+      </div>
+
+      <!-- Step 2 -->
+      <div id="noteStep2" hidden>
+        <h3>Add notes to <span id="noteChosenUnit"></span></h3>
+        <p class="hint" id="noteChosenName"></p>
+        <label class="dropzone" for="noteFiles">
+          <span class="dropzone-icon">📎</span>
+          <strong>Choose files from your phone or computer</strong>
+          <span class="hint">PDF, photos (JPG, PNG) or Word / PowerPoint files</span>
+          <input type="file" id="noteFiles" multiple accept=".pdf,image/*,.doc,.docx,.ppt,.pptx">
+        </label>
+        <ul class="list" id="noteChosenFiles"></ul>
+        <div class="modal-buttons">
+          <button type="button" class="btn ghost" id="noteChangeUnit">← Change unit</button>
+          <button type="button" class="btn" id="noteSave" disabled>Save notes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== NOTES READER (full screen) ===== -->
+  <div class="viewer" id="noteViewer" hidden>
+    <div class="viewer-bar">
+      <button type="button" class="back-btn" id="viewerClose">← Back</button>
+      <span class="viewer-title" id="viewerTitle"></span>
+      <button type="button" class="icon-btn" id="zoomOut" aria-label="Zoom out">➖</button>
+      <button type="button" class="icon-btn" id="zoomIn" aria-label="Zoom in">➕</button>
+      <a class="icon-btn" id="viewerDownload" aria-label="Download">⬇️</a>
+    </div>
+    <div class="viewer-body" id="viewerBody"></div>
+  </div>
+
   <!-- Small pop-up message, e.g. "Task added ✓" -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/app.js?v=6"></script>
+  <script src="js/app.js?v=7"></script>
 </body>
 </html>

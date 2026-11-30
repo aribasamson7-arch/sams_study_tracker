@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap">
   <!-- "?v=7" is a version number. Change it (v=8, v=9...) every time you update the CSS or JS,
        so browsers download the new file instead of using an old saved copy. -->
-  <link rel="stylesheet" href="css/style.css?v=10">
+  <link rel="stylesheet" href="css/style.css?v=11">
   <!-- Apply your saved light/dark choice straight away, so the page doesn't flash white -->
   <script>
     try { if (localStorage.getItem("studyTrackerTheme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}
@@ -90,8 +90,8 @@
         <!-- Step 2: school -->
         <div class="signup-step" data-step="2" hidden>
           <h2 class="signup-title">🎓 Your studies</h2>
-          <label>University / college <input type="text" id="suUni" placeholder="e.g. Maseno University"></label>
-          <label>Course <input type="text" id="suCourse" placeholder="e.g. BSc Computer Science"></label>
+          <label>University / college <input type="text" id="suUni" placeholder="Type a short name, e.g. UON, KU, MASENO"></label>
+          <label>Course <input type="text" id="suCourse" placeholder="Type a short form, e.g. CS, BCOM, BHR"></label>
           <div class="two-cols">
             <label>Year of study
               <select id="suYear">
@@ -123,7 +123,14 @@
         <!-- Step 4: timetable -->
         <div class="signup-step" data-step="4" hidden>
           <h2 class="signup-title">🗓️ Your timetable</h2>
-          <p class="hint">Add your weekly classes. You can skip this and do it later on the Timetable page.</p>
+          <!-- Upload the timetable: the app reads it and fills in the classes -->
+          <label class="preset-card upload-card">
+            <strong>📄 Upload your timetable</strong>
+            <span>PDF, photo or screenshot. The app reads it and fills in your classes for you.</span>
+            <input type="file" id="suImportFile" accept=".pdf,image/*" hidden>
+          </label>
+          <p class="hint import-status" id="suImportStatus"></p>
+          <p class="hint">Or add your classes one by one (you can also skip this and do it later):</p>
           <div class="mini-form">
             <select id="suDay"><option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option><option>Saturday</option></select>
             <select id="suClassUnit"></select>
@@ -327,6 +334,23 @@
       <h2>Weekly timetable</h2>
       <p class="hint">Classes changed? Add, edit (✎) or delete (✕) them here. Changes are saved on this device.</p>
 
+      <!-- Upload a timetable: the app reads it and fills in the classes -->
+      <div class="card import-box">
+        <div class="import-text">
+          <h3>📄 Upload your timetable</h3>
+          <p class="hint">PDF, photo or screenshot of your timetable. The app reads it and shows you the classes it found, so you can check them before saving.</p>
+        </div>
+        <div class="import-actions">
+          <label class="btn">Choose file<input type="file" id="ttImportFile" accept=".pdf,image/*" hidden></label>
+          <button type="button" class="btn ghost" id="ttPasteBtn">Paste text</button>
+        </div>
+        <div class="paste-box" id="ttPasteBox" hidden>
+          <textarea id="ttPasteText" rows="5" placeholder="Paste your timetable text here, e.g.&#10;MONDAY  CCS 115 (TB2) 9am-12pm&#10;TUESDAY CIR 103 (NL2) 12pm-3pm"></textarea>
+          <button type="button" class="btn small" id="ttPasteRead">Read this text</button>
+        </div>
+        <p class="hint import-status" id="ttImportStatus"></p>
+      </div>
+
       <!-- Form to add a class, or edit one (JavaScript switches between the two) -->
       <form class="card form" id="classForm">
         <h3 class="form-title" id="formTitle">Add a class</h3>
@@ -503,6 +527,25 @@
     </form>
   </div>
 
+  <!-- ===== POP-UP: CHECK THE CLASSES FOUND IN AN UPLOADED TIMETABLE ===== -->
+  <div class="modal" id="importModal" hidden>
+    <div class="modal-card import-card" role="dialog" aria-modal="true" aria-labelledby="importTitle">
+      <button type="button" class="icon-btn modal-close" id="importClose" aria-label="Close">✕</button>
+      <h3 id="importTitle">📄 Classes found</h3>
+      <p class="hint" id="importSummary"></p>
+      <label class="import-group" id="importGroupRow">Your class / group
+        <select id="importGroup"></select>
+      </label>
+      <p class="hint">Tick the classes that are yours. Fix anything the app read wrong.</p>
+      <ul class="import-list" id="importList"></ul>
+      <label class="check-row" id="importReplaceRow"><input type="checkbox" id="importReplace"> Replace my current timetable (otherwise these are added to it)</label>
+      <div class="modal-buttons">
+        <button type="button" class="btn ghost" id="importCancel">Cancel</button>
+        <button type="button" class="btn" id="importSave">Add classes</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ===== POP-UP: MY PROFILE ===== -->
   <div class="modal" id="profileModal" hidden>
     <form class="modal-card profile-form" id="profileForm" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
@@ -510,8 +553,8 @@
       <h3 id="profileTitle">⚙️ My profile</h3>
       <p class="hint">Logged in as <strong id="pfUser"></strong></p>
       <label>Your name <input type="text" id="pfName" required></label>
-      <label>University / college <input type="text" id="pfUni"></label>
-      <label>Course <input type="text" id="pfCourse"></label>
+      <label>University / college <input type="text" id="pfUni" placeholder="Type a short name, e.g. UON, KU"></label>
+      <label>Course <input type="text" id="pfCourse" placeholder="Type a short form, e.g. CS, BCOM, BHR"></label>
       <div class="two-cols">
         <label>Year of study
           <select id="pfYear"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select>
@@ -572,6 +615,6 @@
   <!-- Small pop-up message, e.g. "Task added ✓" -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/app.js?v=10"></script>
+  <script src="js/app.js?v=11"></script>
 </body>
 </html>

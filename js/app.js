@@ -18,12 +18,13 @@
      8. Dashboard (+ 8b. Home page)
      9. Backup (export / import / reset)
     10. Study Assistant (floating chat)
-    11. Welcome screen & login
+    11. Accounts: sign up, log in, profile (many users)
     12. Lively extras (dark mode, pop-up messages, confetti)
     13. Install as an app (PWA)
     14. Reminders (phone notifications, bro-code style 😂)
     15. Notes (lecture notes saved by unit + reader)
     16. Start the app
+    17. Fingerprint login
    ========================================================= */
 
 
@@ -33,56 +34,69 @@
    It keeps data even after you close the page.
    It can only store text, so we turn our data into text
    with JSON.stringify() and back with JSON.parse().
+
+   MANY USERS: every person who signs up on this device gets
+   their OWN copy, saved under their username, e.g.
+   "studyTrackerData:sam_cs". Nobody else can see it.
    --------------------------------------------------------- */
 const STORAGE_KEY = "studyTrackerData";
 
-// What the app starts with the very first time.
-// My real units: Year 1 (New Syllabus), Semester 1, 2026/2027.
-// Every unit is a core unit ("1C" on the allocation list), so they all count the same (3).
-function getDefaultData() {
-  return {
-    units: [
-      { id: makeId(), code: "CIR 101", name: "Discrete Structures I", credits: 3, lecturer: "SMASS", cat: null, exam: null },
-      { id: makeId(), code: "CIR 103", name: "Electrical Principles", credits: 3, lecturer: "Mr. Nyabundi", cat: null, exam: null },
-      { id: makeId(), code: "CIR 107", name: "Computer Applications", credits: 3, lecturer: "Dr. Vivian", cat: null, exam: null },
-      { id: makeId(), code: "CCS 115", name: "Introduction to Networks and Internet Technologies", credits: 3, lecturer: "Dr. Obuhuma", cat: null, exam: null },
-      { id: makeId(), code: "CCS 117", name: "Fundamentals of Computing", credits: 3, lecturer: "Mr. Abwao", cat: null, exam: null },
-      { id: makeId(), code: "CCS 119", name: "Introduction to Digital Logic", credits: 3, lecturer: "Prof. McOyowo", cat: null, exam: null },
-      { id: makeId(), code: "CCS 121", name: "Introduction to Programming", credits: 3, lecturer: "Mr. Adongo", cat: null, exam: null },
-      { id: makeId(), code: "MAS 103", name: "Introduction to Probability Theory", credits: 3, lecturer: "SMASS", cat: null, exam: null },
-      { id: makeId(), code: "AEN 105", name: "Communication Skills", credits: 3, lecturer: "Online", cat: null, exam: null }
-    ],
-    tasks: [],
-    sessions: [],
-    timetable: getDefaultTimetable()
-  };
+// Who is logged in right now (their username), or null
+let currentUser = null;
+
+// Adds the username to a storage name: "studyTrackerData" -> "studyTrackerData:sam_cs"
+function userKey(base) {
+  return base + ":" + currentUser;
 }
 
+// A brand-new, empty tracker
+function emptyData() {
+  return { units: [], tasks: [], sessions: [], timetable: [] };
+}
+
+// Ready-made units for Maseno BSc Computer Science, Year 1 (New Syllabus), Semester 1, 2026/2027.
+// New users can add these in one tap when they sign up.
+function masenoUnits() {
+  return [
+    { id: makeId(), code: "CIR 101", name: "Discrete Structures I", credits: 3, lecturer: "SMASS", cat: null, exam: null },
+    { id: makeId(), code: "CIR 103", name: "Electrical Principles", credits: 3, lecturer: "Mr. Nyabundi", cat: null, exam: null },
+    { id: makeId(), code: "CIR 107", name: "Computer Applications", credits: 3, lecturer: "Dr. Vivian", cat: null, exam: null },
+    { id: makeId(), code: "CCS 115", name: "Introduction to Networks and Internet Technologies", credits: 3, lecturer: "Dr. Obuhuma", cat: null, exam: null },
+    { id: makeId(), code: "CCS 117", name: "Fundamentals of Computing", credits: 3, lecturer: "Mr. Abwao", cat: null, exam: null },
+    { id: makeId(), code: "CCS 119", name: "Introduction to Digital Logic", credits: 3, lecturer: "Prof. McOyowo", cat: null, exam: null },
+    { id: makeId(), code: "CCS 121", name: "Introduction to Programming", credits: 3, lecturer: "Mr. Adongo", cat: null, exam: null },
+    { id: makeId(), code: "MAS 103", name: "Introduction to Probability Theory", credits: 3, lecturer: "SMASS", cat: null, exam: null },
+    { id: makeId(), code: "AEN 105", name: "Communication Skills", credits: 3, lecturer: "Online", cat: null, exam: null }
+  ];
+}
+const MASENO_ELEARNING = "https://elearning.maseno.ac.ke/?redirect=0";
+
+// Load the logged-in user's tracker
 function loadData() {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
+    const saved = localStorage.getItem(userKey(STORAGE_KEY));
     if (saved) {
       const loaded = JSON.parse(saved);
-      // data saved by an older version has no timetable yet: give it the original one
-      if (!loaded.timetable) loaded.timetable = getDefaultTimetable();
+      if (!loaded.timetable) loaded.timetable = [];
       return loaded;
     }
   } catch (error) {
     console.log("Could not load saved data:", error);
   }
-  return getDefaultData();
+  return emptyData();
 }
 
 function saveData() {
+  if (!currentUser) return;   // nobody logged in: nothing to save
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    localStorage.setItem(userKey(STORAGE_KEY), JSON.stringify(data));
   } catch (error) {
     console.log("Could not save data:", error);
   }
 }
 
-// "data" holds everything: units, tasks and study sessions.
-let data;
+// "data" holds everything for the logged-in user: units, tasks, study sessions and timetable.
+let data = emptyData();
 
 
 /* ---------------------------------------------------------
@@ -561,7 +575,7 @@ function setMark(unitId, field, value, max) {
    makes them easy to compare.
    --------------------------------------------------------- */
 
-// The original Semester 1 timetable. Used the first time, and by "Restore original timetable".
+// The Maseno BSc CS Year 1, Semester 1 timetable. New users can add it in one tap when they sign up.
 function getDefaultTimetable() {
   return [
     { id: makeId(), day: "Monday",    unit: "CCS 115", room: "TB2",         start: "09:00", end: "12:00" },
@@ -656,6 +670,8 @@ function renderTimetable() {
   });
   $("weekGrid").innerHTML = html;
   fillTimetableUnits();
+  // "Restore original timetable" only makes sense for people who used the Maseno preset
+  $("ttRestoreRow").hidden = data.preset !== "maseno";
 }
 
 // Fill the unit dropdown in the timetable form with your unit codes
@@ -845,7 +861,9 @@ function renderDashboard() {
    --------------------------------------------------------- */
 function renderHome() {
   const welcome = welcomeMessage();
-  $("homeGreeting").textContent = welcome.text;
+  const account = currentAccount();
+  // "Good morning, Sam" (first name only)
+  $("homeGreeting").textContent = welcome.text + (account && account.name ? ", " + account.name.split(" ")[0] : "");
   $("homeEmoji").textContent = welcome.emoji;
   $("homeDate").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
@@ -884,8 +902,8 @@ function setupHome() {
     tile.style.setProperty("--i", i);
   });
 
-  // the WhatsApp tile uses the same address as the sidebar link
-  $("whatsappTile").href = $("whatsappLink").href;
+  // the ⚙️ My profile tile opens the profile window
+  $("profileTile").addEventListener("click", openProfile);
 
   // "← Home" button and the "Study Tracker" text in the top line both go Home
   $("backHome").addEventListener("click", function () { goTo("home"); });
@@ -915,7 +933,7 @@ function setupBackup() {
       try {
         const imported = JSON.parse(reader.result);
         if (!imported.units || !imported.tasks || !imported.sessions) throw new Error("wrong file");
-        if (!imported.timetable) imported.timetable = getDefaultTimetable();
+        if (!imported.timetable) imported.timetable = [];
         data = imported;
         saveData();
         renderAll();
@@ -930,8 +948,8 @@ function setupBackup() {
 
   // Delete everything and start fresh
   $("resetBtn").addEventListener("click", function () {
-    if (!confirm("This deletes ALL your units, tasks, sessions and marks. Continue?")) return;
-    data = getDefaultData();
+    if (!confirm("This deletes ALL your units, tasks, sessions, timetable and marks. Continue?")) return;
+    data = emptyData();
     saveData();
     renderAll();
   });
@@ -1083,7 +1101,11 @@ function getAnswer(question) {
   }
 
   if (q.includes("elearning") || q.includes("notes")) {
-    return { text: "Your saved notes are on the Notes page 📂 (tap Notes in the menu). New notes and CAT updates from lecturers are on Maseno eLearning.", link: { label: "Open eLearning ↗", url: "https://elearning.maseno.ac.ke/?redirect=0" } };
+    const account = currentAccount();
+    if (account && account.elearning) {
+      return { text: "Your saved notes are on the Notes page 📂 (tap Notes in the menu). New notes and CAT updates from lecturers are on eLearning.", link: { label: "Open eLearning ↗", url: account.elearning } };
+    }
+    return { text: "Your saved notes are on the Notes page 📂 (tap Notes in the menu). Tip: add your eLearning link in ⚙️ My profile to open it from here." };
   }
 
   if (q.includes("help") || q.includes("what can you")) {
@@ -1133,18 +1155,19 @@ function setupChat() {
 
 
 /* ---------------------------------------------------------
-   11. WELCOME SCREEN & LOGIN
-   IMPORTANT: there is NO password written in this code.
-   The first time, you create your login. Only a scrambled
-   version of the password (a "hash") is saved, and only in
-   YOUR browser. Anyone can read this code, but they cannot
-   find your password in it.
+   11. ACCOUNTS: SIGN UP, LOG IN, PROFILE
+   Anyone can open the website and create their OWN account.
+   Each account has its own units, timetable, tasks, marks,
+   notes and reminders, saved on that person's device.
 
-   Note: this is a privacy screen for your device, not bank-
-   level security. Your data never leaves your browser anyway.
+   IMPORTANT: no password is written in this code. Only a
+   scrambled version (a "hash") is saved, on the device.
+   This is a privacy screen for the device, not bank-level
+   security. Nothing is ever sent to a server.
    --------------------------------------------------------- */
-const ACCOUNT_KEY = "studyTrackerAccount";   // where your username + scrambled password are saved
-const SESSION_KEY = "studyTrackerLoggedIn";  // remembers you are logged in until you close the tab
+const ACCOUNTS_KEY = "studyTrackerAccounts";   // the list of accounts on this device
+const LAST_USER_KEY = "studyTrackerLastUser";   // who logged in last (to fill in the username)
+const SESSION_KEY = "studyTrackerLoggedIn";     // who is logged in until the app is closed
 
 // The greeting changes with the time of day
 function welcomeMessage() {
@@ -1156,13 +1179,26 @@ function welcomeMessage() {
   return { text: "Why are you up so late?", emoji: "🦉", sub: "Night owl mode. Don't forget to sleep!" };
 }
 
-// Read the saved account, or null if there isn't one yet
-function getAccount() {
-  try {
-    return JSON.parse(localStorage.getItem(ACCOUNT_KEY));
-  } catch (error) {
-    return null;
-  }
+// --- The list of accounts: [{ user, hash, name, university, course, year, semester, elearning, whatsapp }] ---
+function getAccounts() {
+  try { return JSON.parse(localStorage.getItem(ACCOUNTS_KEY)) || []; } catch (error) { return []; }
+}
+function saveAccounts(list) {
+  try { localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list)); } catch (error) {}
+}
+// Usernames are not case-sensitive: "Sam_CS" and "sam_cs" are the same person
+function findAccount(user) {
+  const wanted = String(user || "").trim().toLowerCase();
+  return getAccounts().find(function (a) { return a.user.toLowerCase() === wanted; }) || null;
+}
+function currentAccount() {
+  return currentUser ? findAccount(currentUser) : null;
+}
+function updateAccount(user, changes) {
+  const list = getAccounts();
+  const account = list.find(function (a) { return a.user === user; });
+  Object.assign(account, changes);
+  saveAccounts(list);
 }
 
 // Turn text into a scrambled "hash" (SHA-256). The same text always gives the
@@ -1184,28 +1220,74 @@ function updateLoginClock() {
     now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
+// --- The old version had ONE account. Move it (and its data) into the new accounts list. Runs once. ---
+function migrateOldVersion() {
+  try {
+    const old = JSON.parse(localStorage.getItem("studyTrackerAccount"));
+    if (!old || getAccounts().length > 0) return;
+    saveAccounts([{
+      user: old.user, hash: old.hash, name: old.user,
+      university: "Maseno University", course: "BSc Computer Science", year: "1",
+      semester: "Semester 1 · 2026/2027", elearning: MASENO_ELEARNING, whatsapp: "",
+      created: new Date().toISOString()
+    }]);
+    const moves = { studyTrackerData: STORAGE_KEY, studyTrackerFingerprint: "studyTrackerFingerprint", studyTrackerReminders: "studyTrackerReminders" };
+    Object.keys(moves).forEach(function (oldKey) {
+      const value = localStorage.getItem(oldKey);
+      if (value === null) return;
+      let newValue = value;
+      if (oldKey === "studyTrackerData") {           // remember it came from the Maseno preset
+        const d = JSON.parse(value); d.preset = "maseno"; newValue = JSON.stringify(d);
+      }
+      localStorage.setItem(moves[oldKey] + ":" + old.user, newValue);
+      localStorage.removeItem(oldKey);
+    });
+    localStorage.setItem("studyTrackerFirstUser", old.user);   // old notes belong to this user
+    localStorage.setItem(LAST_USER_KEY, old.user);
+    localStorage.removeItem("studyTrackerAccount");
+    // someone who was logged in stays logged in
+    if (sessionStorage.getItem(SESSION_KEY) === "yes") sessionStorage.setItem(SESSION_KEY, old.user);
+  } catch (error) {
+    console.log("Moving old data failed:", error);
+  }
+}
+
+// --- Log a user in: load THEIR data and show the app ---
+function startSession(user) {
+  currentUser = user;
+  data = loadData();
+  try {
+    sessionStorage.setItem(SESSION_KEY, user);
+    localStorage.setItem(LAST_USER_KEY, user);
+  } catch (error) {}
+  applyProfile();
+  showReminderState();
+  showFingerState();
+  checkReminders();
+}
+
 // Hide the login screen and show the app
 function enterApp(message) {
-  try { sessionStorage.setItem(SESSION_KEY, "yes"); } catch (error) {}
   $("loginScreen").classList.add("leaving");            // fade out (see .leaving in CSS)
   setTimeout(function () { $("loginScreen").hidden = true; }, 400);
   document.body.classList.remove("locked");
   $("app").hidden = false;
+  goTo("home");
   renderAll();
   if (message) toast(message);
 }
 
-function setupLogin() {
-  // Already logged in during this visit? Go straight to the app.
-  let loggedIn = false;
-  try { loggedIn = sessionStorage.getItem(SESSION_KEY) === "yes"; } catch (error) {}
-  if (loggedIn && getAccount()) {
-    $("loginScreen").hidden = true;
-    document.body.classList.remove("locked");
-    $("app").hidden = false;
-    return;
-  }
+// --- Switch between the parts of the welcome card: "login", "signup" or "reset" ---
+function showLoginPart(part) {
+  $("loginBox").hidden = part !== "login";
+  $("signupBox").hidden = part !== "signup";
+  $("resetBox").hidden = part !== "reset";
+  $("loginCard").classList.toggle("wide", part === "signup");
+  $("loginError").textContent = "";
+  if (part === "signup") startSignup();
+}
 
+function setupLogin() {
   // Greeting + live clock
   const welcome = welcomeMessage();
   $("loginGreeting").textContent = welcome.text;
@@ -1214,20 +1296,6 @@ function setupLogin() {
   updateLoginClock();
   setInterval(updateLoginClock, 1000);
 
-  const account = getAccount();
-  const firstTime = account === null;
-  if (firstTime) {
-    // First visit on this device: create the login
-    $("loginUser").value = "_userissams";
-    $("loginPass").autocomplete = "new-password";
-    $("loginBtn").textContent = "Create my login →";
-    $("loginNote").textContent = "First time on this device: choose your password (at least 6 characters). It is saved only on this device, in scrambled form, never in the website's code.";
-    $("forgotBtn").hidden = true;
-  } else {
-    $("loginUser").value = account.user;
-    $("loginNote").textContent = "Your login is saved only on this device.";
-  }
-
   // Show / hide the password
   $("showPass").addEventListener("click", function () {
     const hidden = $("loginPass").type === "password";
@@ -1235,29 +1303,21 @@ function setupLogin() {
     this.textContent = hidden ? "Hide" : "Show";
   });
 
+  // Log in
   $("loginForm").addEventListener("submit", async function (event) {
     event.preventDefault();
-    const user = $("loginUser").value.trim();
-    const pass = $("loginPass").value;
     $("loginError").textContent = "";
-
     if (!window.crypto || !crypto.subtle) {
       $("loginError").textContent = "Your browser can't do this here. Open the site from its https:// link in Chrome or Edge.";
       return;
     }
-    const hash = await hashText(user + ":" + pass);
-
-    if (firstTime) {
-      if (pass.length < 6) {
-        $("loginError").textContent = "Please use at least 6 characters.";
-        return;
-      }
-      try { localStorage.setItem(ACCOUNT_KEY, JSON.stringify({ user: user, hash: hash })); } catch (error) {}
-      enterApp("Login created. Welcome, " + user + "! 🎉");
-    } else if (user === account.user && hash === account.hash) {
-      enterApp("Welcome back, " + user + "! 👋");
+    const account = findAccount($("loginUser").value);
+    const hash = account ? await hashText(account.user + ":" + $("loginPass").value) : "";
+    if (account && hash === account.hash) {
+      startSession(account.user);
+      enterApp("Welcome back, " + (account.name || account.user).split(" ")[0] + "! 👋");
     } else {
-      $("loginError").textContent = "Wrong username or password. Try again.";
+      $("loginError").textContent = account ? "Wrong password. Try again." : "No account with that username on this device. Tap \"Create an account\".";
       $("loginPass").value = "";
       $("loginCard").classList.remove("shake");
       void $("loginCard").offsetWidth;          // restart the shake animation
@@ -1265,12 +1325,61 @@ function setupLogin() {
     }
   });
 
-  // Forgot password: remove the saved login (your units, tasks and marks stay)
+  // Typing a username: show the 👆 button if THAT user has fingerprint login
+  $("loginUser").addEventListener("input", function () { showFingerButton(false); });
+
+  // Sign up / back to log in
+  $("showSignup").addEventListener("click", function () { showLoginPart("signup"); });
+  $("suCancel").addEventListener("click", function () { showLoginPart("login"); });
+  setupSignup();
+
+  // Forgot password: choose a new one for the username in the box (data is kept)
   $("forgotBtn").addEventListener("click", function () {
-    if (!confirm("Reset your login on this device? Your units, tasks and marks are kept. You'll create a new password.")) return;
-    try { localStorage.removeItem(ACCOUNT_KEY); } catch (error) {}
-    location.reload();
+    const account = findAccount($("loginUser").value);
+    if (!account) {
+      $("loginError").textContent = "Type your username first, then tap \"Forgot password?\".";
+      return;
+    }
+    $("resetUser").textContent = account.user;
+    $("resetPass").value = ""; $("resetPass2").value = ""; $("resetError").textContent = "";
+    showLoginPart("reset");
   });
+  $("resetCancel").addEventListener("click", function () { showLoginPart("login"); });
+  $("resetBox").addEventListener("submit", async function (event) {
+    event.preventDefault();
+    const user = $("resetUser").textContent;
+    const pass = $("resetPass").value;
+    if (pass.length < 6) { $("resetError").textContent = "Please use at least 6 characters."; return; }
+    if (pass !== $("resetPass2").value) { $("resetError").textContent = "The two passwords are different."; return; }
+    updateAccount(user, { hash: await hashText(user + ":" + pass) });
+    showLoginPart("login");
+    $("loginPass").value = "";
+    toast("New password saved ✓ Log in with it now.");
+  });
+
+  // Already logged in during this visit? Go straight to the app.
+  let sessionUser = null;
+  try { sessionUser = sessionStorage.getItem(SESSION_KEY); } catch (error) {}
+  const sessionAccount = findAccount(sessionUser);
+  if (sessionAccount) {
+    startSession(sessionAccount.user);
+    $("loginScreen").hidden = true;
+    document.body.classList.remove("locked");
+    $("app").hidden = false;
+    renderAll();
+    return;
+  }
+
+  // Nobody has an account on this device yet? Start with sign up.
+  if (getAccounts().length === 0) {
+    showLoginPart("signup");
+  } else {
+    let last = null;
+    try { last = localStorage.getItem(LAST_USER_KEY); } catch (error) {}
+    const lastAccount = findAccount(last);
+    if (lastAccount) $("loginUser").value = lastAccount.user;
+    showLoginPart("login");
+  }
 }
 
 function logout() {
@@ -1281,6 +1390,267 @@ function logout() {
 function setupLogout() {
   $("logoutBtn").addEventListener("click", logout);   // the menu button
   $("logoutTile").addEventListener("click", logout);  // the tile on the Home page
+}
+
+
+/* ---------------------------------------------------------
+   11b. SIGN UP (4 steps)
+   1 you  ->  2 your studies  ->  3 your units  ->  4 your timetable
+   --------------------------------------------------------- */
+let signupStep = 1;
+let signupUnits = [];      // units added during sign-up
+let signupClasses = [];    // classes added during sign-up
+let signupPreset = false;  // true if they tapped the Maseno preset
+
+function startSignup() {
+  signupStep = 1;
+  signupUnits = [];
+  signupClasses = [];
+  signupPreset = false;
+  ["suName", "suUser", "suPass", "suPass2", "suUni", "suCourse", "suSemester", "suElearning", "suWhatsapp"].forEach(function (id) { $(id).value = ""; });
+  $("suYear").value = "1";
+  $("suPreset").classList.remove("picked");
+  showSignupStep();
+}
+
+function showSignupStep() {
+  document.querySelectorAll(".signup-step").forEach(function (step) {
+    step.hidden = Number(step.dataset.step) !== signupStep;
+  });
+  // the 4 little bars at the top: fill up to the current step
+  document.querySelectorAll(".steps span").forEach(function (bar, i) {
+    bar.classList.toggle("done", i < signupStep);
+  });
+  $("stepLabel").textContent = "Step " + signupStep + " of 4";
+  $("suBack").style.visibility = signupStep === 1 ? "hidden" : "visible";
+  $("suNext").textContent = signupStep === 4 ? "Finish 🎉" : (signupStep >= 3 ? "Next (or skip) →" : "Next →");
+  $("signupError").textContent = "";
+  if (signupStep === 3) renderSignupUnits();
+  if (signupStep === 4) renderSignupClasses();
+}
+
+// Check the current step before moving on. Returns an error message, or "" if all is fine.
+async function checkSignupStep() {
+  if (signupStep === 1) {
+    const user = $("suUser").value.trim();
+    if (!$("suName").value.trim()) return "Please type your name.";
+    if (!/^[A-Za-z0-9_.-]{3,20}$/.test(user)) return "Username: 3 to 20 letters or numbers (you can also use _ . -), no spaces.";
+    if (findAccount(user)) return "That username is already taken on this device. Try another one.";
+    if ($("suPass").value.length < 6) return "Password: at least 6 characters.";
+    if ($("suPass").value !== $("suPass2").value) return "The two passwords are different.";
+    if (!window.crypto || !crypto.subtle) return "Your browser can't do this here. Open the site from its https:// link in Chrome or Edge.";
+  }
+  if (signupStep === 2) {
+    if (!$("suUni").value.trim() || !$("suCourse").value.trim()) return "Please fill in your university and course.";
+    const links = [$("suElearning").value.trim(), $("suWhatsapp").value.trim()];
+    if (links.some(function (l) { return l && !/^https?:\/\//.test(l); })) return "Links must start with https://";
+  }
+  return "";
+}
+
+// Step 3: the units list
+function renderSignupUnits() {
+  $("suUnitList").innerHTML = signupUnits.length === 0
+    ? '<li class="empty">No units yet</li>'
+    : signupUnits.map(function (u, i) {
+        return '<li><div class="grow"><strong>' + escapeHTML(u.code) + "</strong> " + escapeHTML(u.name) + "</div>" +
+          '<button type="button" class="icon-btn" data-remove-unit="' + i + '" title="Remove">✕</button></li>';
+      }).join("");
+}
+
+// Step 4: the classes list (+ fill the unit dropdown)
+function renderSignupClasses() {
+  $("suClassUnit").innerHTML = signupUnits.length === 0
+    ? '<option value="">Add units first (step 3)</option>'
+    : signupUnits.map(function (u) { return '<option value="' + escapeHTML(u.code) + '">' + escapeHTML(u.code) + "</option>"; }).join("");
+  const sorted = signupClasses.slice().sort(function (a, b) {
+    return WEEK_DAYS.concat(["Saturday"]).indexOf(a.day) - WEEK_DAYS.concat(["Saturday"]).indexOf(b.day) || a.start.localeCompare(b.start);
+  });
+  $("suClassList").innerHTML = sorted.length === 0
+    ? '<li class="empty">No classes yet</li>'
+    : sorted.map(function (c) {
+        return '<li><div class="grow"><strong>' + escapeHTML(c.unit) + "</strong> · " + c.day.slice(0, 3) + " " + formatTime(c.start) + "–" + formatTime(c.end) +
+          ' <span class="meta">' + escapeHTML(c.room) + "</span></div>" +
+          '<button type="button" class="icon-btn" data-remove-class="' + c.id + '" title="Remove">✕</button></li>';
+      }).join("");
+}
+
+function setupSignup() {
+  $("suNext").addEventListener("click", async function () {
+    const problem = await checkSignupStep();
+    if (problem) { $("signupError").textContent = problem; return; }
+    if (signupStep < 4) { signupStep++; showSignupStep(); return; }
+    finishSignup();
+  });
+  $("suBack").addEventListener("click", function () {
+    if (signupStep > 1) { signupStep--; showSignupStep(); }
+  });
+
+  // Maseno preset: all 9 units + the class timetable in one tap
+  $("suPreset").addEventListener("click", function () {
+    signupPreset = true;
+    signupUnits = masenoUnits();
+    signupClasses = getDefaultTimetable();
+    this.classList.add("picked");
+    if (!$("suElearning").value) $("suElearning").value = MASENO_ELEARNING;
+    renderSignupUnits();
+    toast("9 units + timetable added ✓");
+  });
+
+  // Add a unit by hand
+  $("suUnitAdd").addEventListener("click", function () {
+    const code = $("suUnitCode").value.trim().toUpperCase();
+    const name = $("suUnitName").value.trim();
+    if (!code || !name) { $("signupError").textContent = "Type the unit code and name, then tap Add."; return; }
+    if (signupUnits.some(function (u) { return u.code === code; })) { $("signupError").textContent = code + " is already in your list."; return; }
+    signupUnits.push({ id: makeId(), code: code, name: name, credits: 3, lecturer: "", cat: null, exam: null });
+    $("suUnitCode").value = ""; $("suUnitName").value = ""; $("signupError").textContent = "";
+    $("suUnitCode").focus();
+    renderSignupUnits();
+  });
+  $("suUnitList").addEventListener("click", function (event) {
+    const button = event.target.closest("[data-remove-unit]");
+    if (!button) return;
+    const removed = signupUnits.splice(Number(button.dataset.removeUnit), 1)[0];
+    signupClasses = signupClasses.filter(function (c) { return c.unit !== removed.code; });   // its classes go too
+    renderSignupUnits();
+  });
+
+  // Add a class by hand
+  $("suClassAdd").addEventListener("click", function () {
+    const c = { id: makeId(), day: $("suDay").value, unit: $("suClassUnit").value, room: $("suRoom").value.trim(), start: $("suStart").value, end: $("suEnd").value };
+    if (!c.unit) { $("signupError").textContent = "Add your units first (go back to step 3)."; return; }
+    if (!c.room || !c.start || !c.end) { $("signupError").textContent = "Fill in the venue, start time and end time."; return; }
+    if (c.end <= c.start) { $("signupError").textContent = "The end time must be after the start time."; return; }
+    signupClasses.push(c);
+    $("suRoom").value = ""; $("signupError").textContent = "";
+    renderSignupClasses();
+  });
+  $("suClassList").addEventListener("click", function (event) {
+    const button = event.target.closest("[data-remove-class]");
+    if (!button) return;
+    signupClasses = signupClasses.filter(function (c) { return c.id !== button.dataset.removeClass; });
+    renderSignupClasses();
+  });
+}
+
+// Save the new account and its tracker, then go in
+async function finishSignup() {
+  const user = $("suUser").value.trim();
+  const list = getAccounts();
+  list.push({
+    user: user,
+    hash: await hashText(user + ":" + $("suPass").value),
+    name: $("suName").value.trim(),
+    university: $("suUni").value.trim(),
+    course: $("suCourse").value.trim(),
+    year: $("suYear").value,
+    semester: $("suSemester").value.trim(),
+    elearning: $("suElearning").value.trim(),
+    whatsapp: $("suWhatsapp").value.trim(),
+    created: new Date().toISOString()
+  });
+  saveAccounts(list);
+
+  currentUser = user;
+  data = emptyData();
+  data.units = signupUnits;
+  data.timetable = signupClasses;
+  if (signupPreset) data.preset = "maseno";
+  saveData();
+
+  startSession(user);
+  enterApp("Welcome, " + $("suName").value.trim().split(" ")[0] + "! Your tracker is ready 🎉");
+  confetti();
+}
+
+
+/* ---------------------------------------------------------
+   11c. MY PROFILE
+   Shows who is logged in (sidebar + top line), and lets them
+   change their details, links, or delete their account.
+   --------------------------------------------------------- */
+function initials(name) {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w[0].toUpperCase(); }).join("") || "?";
+}
+
+// Put the logged-in user's details on the page
+function applyProfile() {
+  const a = currentAccount();
+  if (!a) return;
+  $("profileAvatar").textContent = initials(a.name || a.user);
+  $("profileName").textContent = a.name || a.user;
+  $("profileSub").textContent = [a.course, a.year ? "Year " + a.year : "", a.university].filter(Boolean).join(" · ");
+  $("semesterLabel").textContent = a.semester || "";
+  $("semesterLabel").hidden = !a.semester;
+  $("tileProfile").textContent = a.university || "Your details & links";
+
+  // eLearning and WhatsApp buttons only appear if this user added a link
+  [["elearningLink", a.elearning], ["elearningTile", a.elearning], ["elearningBtn", a.elearning],
+   ["whatsappLink", a.whatsapp], ["whatsappTile", a.whatsapp]].forEach(function (pair) {
+    $(pair[0]).href = pair[1] || "#";
+    $(pair[0]).hidden = !pair[1];
+  });
+  $("elearningCard").hidden = !a.elearning;
+}
+
+function openProfile() {
+  const a = currentAccount();
+  if (!a) return;
+  $("pfUser").textContent = a.user;
+  $("pfName").value = a.name || "";
+  $("pfUni").value = a.university || "";
+  $("pfCourse").value = a.course || "";
+  $("pfYear").value = a.year || "1";
+  $("pfSemester").value = a.semester || "";
+  $("pfElearning").value = a.elearning || "";
+  $("pfWhatsapp").value = a.whatsapp || "";
+  $("profileModal").hidden = false;
+}
+
+function setupProfile() {
+  $("profileBtn").addEventListener("click", openProfile);
+  $("profileClose").addEventListener("click", function () { $("profileModal").hidden = true; });
+  $("profileModal").addEventListener("click", function (event) { if (event.target === this) this.hidden = true; });
+
+  $("profileForm").addEventListener("submit", function (event) {
+    event.preventDefault();
+    const elearning = $("pfElearning").value.trim();
+    const whatsapp = $("pfWhatsapp").value.trim();
+    if ([elearning, whatsapp].some(function (l) { return l && !/^https?:\/\//.test(l); })) {
+      alert("Links must start with https://");
+      return;
+    }
+    updateAccount(currentUser, {
+      name: $("pfName").value.trim(),
+      university: $("pfUni").value.trim(),
+      course: $("pfCourse").value.trim(),
+      year: $("pfYear").value,
+      semester: $("pfSemester").value.trim(),
+      elearning: elearning,
+      whatsapp: whatsapp
+    });
+    applyProfile();
+    renderHome();
+    $("profileModal").hidden = true;
+    toast("Profile saved ✓");
+  });
+
+  // Delete my account: removes the login AND all of this user's data from this device
+  $("pfDelete").addEventListener("click", async function () {
+    if (!confirm("Delete your account and ALL your data (units, tasks, marks, notes) from this device? This can't be undone.")) return;
+    if (prompt('To confirm, type your username: ' + currentUser) !== currentUser) { alert("Not deleted. The username didn't match."); return; }
+    try {
+      const notes = await getAllNotes();
+      for (const n of notes) await removeNote(n.id);
+    } catch (error) {}
+    [STORAGE_KEY, "studyTrackerFingerprint", "studyTrackerReminders"].forEach(function (base) {
+      try { localStorage.removeItem(userKey(base)); } catch (error) {}
+    });
+    saveAccounts(getAccounts().filter(function (a) { return a.user !== currentUser; }));
+    try { localStorage.removeItem(LAST_USER_KEY); } catch (error) {}
+    logout();
+  });
 }
 
 
@@ -1489,7 +1859,8 @@ function minutesOfDay(time) {
 }
 
 function remindersOn() {
-  try { return localStorage.getItem(REMIND_KEY) === "on"; } catch (error) { return false; }
+  if (!currentUser) return false;
+  try { return localStorage.getItem(userKey(REMIND_KEY)) === "on"; } catch (error) { return false; }
 }
 
 // remember which reminders were sent, so each one comes only ONCE
@@ -1530,7 +1901,7 @@ async function sendNotification(title, body) {
 
 // Runs every minute: is anything coming up?
 function checkReminders() {
-  if (!remindersOn() || !data) return;
+  if (!currentUser || !remindersOn()) return;   // only for the logged-in user
   const now = new Date();
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   const today = todayString();
@@ -1588,7 +1959,7 @@ function setupReminders() {
       alert("Notifications are blocked 😢 To allow them: tap the 🔒 or ⋮ next to the address → Site settings → Notifications → Allow. Then press the button again.");
       return;
     }
-    try { localStorage.setItem(REMIND_KEY, "on"); } catch (error) {}
+    try { localStorage.setItem(userKey(REMIND_KEY), "on"); } catch (error) {}
     showReminderState();
     sendNotification("🔔 Reminders are ON", "Aight bro, I got you 😎 I'll shout at you 30 mins before every class, and remind you about CATs and assignments. No more excuses 😂");
     checkReminders();
@@ -1605,7 +1976,7 @@ function setupReminders() {
   });
 
   $("remindOff").addEventListener("click", function () {
-    try { localStorage.setItem(REMIND_KEY, "off"); } catch (error) {}
+    try { localStorage.setItem(userKey(REMIND_KEY), "off"); } catch (error) {}
     showReminderState();
     toast("Reminders off. Don't blame me if you miss class 😂");
   });
@@ -1654,7 +2025,13 @@ async function notesDo(mode, action) {
   });
 }
 
-function getAllNotes() { return notesDo("readonly", function (store) { return store.getAll(); }); }
+// Only the logged-in user's notes. (Notes saved before accounts existed belong to the first user.)
+async function getAllNotes() {
+  const all = await notesDo("readonly", function (store) { return store.getAll(); });
+  let oldOwner = null;
+  try { oldOwner = localStorage.getItem("studyTrackerFirstUser"); } catch (error) {}
+  return all.filter(function (n) { return (n.owner || oldOwner) === currentUser; });
+}
 function getNote(id)   { return notesDo("readonly", function (store) { return store.get(id); }); }
 function putNote(note) { return notesDo("readwrite", function (store) { return store.put(note); }); }
 function removeNote(id) { return notesDo("readwrite", function (store) { return store.delete(id); }); }
@@ -1782,6 +2159,7 @@ async function saveChosenNotes() {
     for (const file of files) {
       await putNote({
         id: makeId(),
+        owner: currentUser,         // whose notes these are
         unit: chosenNoteUnit,
         name: file.name,
         type: file.type || "",
@@ -1956,7 +2334,7 @@ setInterval(function () {
   renderTodayClasses();
 }, 60 * 1000);
 
-data = loadData();
+migrateOldVersion();   // moves data from the old one-person version into an account (runs once)
 setupNavigation();
 setupUnitForm();
 setupTaskForm();
@@ -1973,6 +2351,7 @@ setupReminders();
 setupNotes();
 $("taskDue").value = todayString();
 renderAll();
+setupProfile();
 setupLogin();   // shows the welcome screen (or goes straight in if already logged in)
 
 
@@ -1989,10 +2368,10 @@ setupLogin();   // shows the welcome screen (or goes straight in if already logg
      you go straight into the app.
    - Typing your password still works too.
    --------------------------------------------------------- */
-const FINGER_KEY = "studyTrackerFingerprint";   // the ID of your fingerprint "key" on this device
+const FINGER_KEY = "studyTrackerFingerprint";   // + ":username" = the ID of that user's fingerprint "key" on this device
 
-function getFingerId() {
-  try { return localStorage.getItem(FINGER_KEY); } catch (error) { return null; }
+function getFingerId(user) {
+  try { return localStorage.getItem(FINGER_KEY + ":" + user); } catch (error) { return null; }
 }
 
 // Does this phone / laptop have a fingerprint reader (or face / Windows Hello)?
@@ -2006,22 +2385,23 @@ function randomBytes(count) { return crypto.getRandomValues(new Uint8Array(count
 function bytesToText(buffer) { return btoa(String.fromCharCode.apply(null, new Uint8Array(buffer))); }
 function textToBytes(text) { return Uint8Array.from(atob(text), function (c) { return c.charCodeAt(0); }); }
 
-// Turn ON: the phone asks you to touch the sensor, and makes a key that only your finger unlocks
+// Turn ON (for the logged-in user): the phone asks you to touch the sensor,
+// and makes a key that only your finger unlocks
 async function turnOnFingerprint() {
-  const account = getAccount();
-  const name = account ? account.user : "student";
+  const account = currentAccount();
+  if (!account) return;
   try {
     const key = await navigator.credentials.create({
       publicKey: {
         challenge: randomBytes(32),
         rp: { name: "Study Tracker" },
-        user: { id: randomBytes(16), name: name, displayName: name },
+        user: { id: randomBytes(16), name: account.user, displayName: account.name || account.user },
         pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
         authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" },
         timeout: 60000
       }
     });
-    localStorage.setItem(FINGER_KEY, bytesToText(key.rawId));
+    localStorage.setItem(FINGER_KEY + ":" + account.user, bytesToText(key.rawId));
     showFingerState();
     confetti();
     toast("Fingerprint login is ON 👆 Next time, just touch the sensor!");
@@ -2032,7 +2412,7 @@ async function turnOnFingerprint() {
 }
 
 function turnOffFingerprint() {
-  try { localStorage.removeItem(FINGER_KEY); } catch (error) {}
+  try { localStorage.removeItem(FINGER_KEY + ":" + currentUser); } catch (error) {}
   showFingerState();
   toast("Fingerprint login is off. Use your password to log in.");
 }
@@ -2040,7 +2420,8 @@ function turnOffFingerprint() {
 // Log in: the phone asks for your finger. If it matches -> fill the password box -> open the app
 let fingerBusy = false;
 async function loginWithFingerprint() {
-  const id = getFingerId();
+  const account = findAccount($("loginUser").value);
+  const id = account && getFingerId(account.user);
   if (!id || fingerBusy) return;
   fingerBusy = true;
   $("fingerBtn").classList.add("scanning");
@@ -2062,9 +2443,9 @@ async function loginWithFingerprint() {
     $("fingerText").textContent = "Fingerprint OK!";
     $("loginPass").type = "password";
     $("loginPass").value = "••••••••••";
-    const account = getAccount();
     setTimeout(function () {
-      enterApp("Welcome back, " + (account ? account.user : "boss") + "! 👆");
+      startSession(account.user);
+      enterApp("Welcome back, " + (account.name || account.user).split(" ")[0] + "! 👆");
     }, 500);
   } catch (error) {
     $("fingerBtn").classList.remove("scanning");
@@ -2079,31 +2460,30 @@ async function loginWithFingerprint() {
   fingerBusy = false;
 }
 
-// Show the right buttons on the Home page
+// Show the right buttons on the Home page (for the logged-in user)
 async function showFingerState() {
+  if (!currentUser) return;
   const available = await fingerprintAvailable();
-  const on = getFingerId() !== null;
+  const on = getFingerId(currentUser) !== null;
   $("fingerOn").hidden = !available || on;
   $("fingerStatus").hidden = !on;
 }
 
-async function setupFingerprint() {
-  // "Forgot password" removes your login, so the fingerprint key goes too
-  if (!getAccount()) {
-    try { localStorage.removeItem(FINGER_KEY); } catch (error) {}
-  }
+// On the welcome screen: show the 👆 button if the username in the box has fingerprint login.
+// autoStart = true asks for the finger straight away.
+async function showFingerButton(autoStart) {
+  const account = findAccount($("loginUser").value);
+  const ready = account && getFingerId(account.user) && await fingerprintAvailable();
+  $("fingerBox").hidden = !ready;
+  if (ready && autoStart) setTimeout(loginWithFingerprint, 400);   // some phones need a tap first; then the 👆 button is there
+}
 
+function setupFingerprint() {
   $("fingerOn").addEventListener("click", turnOnFingerprint);
   $("fingerOff").addEventListener("click", turnOffFingerprint);
   $("fingerBtn").addEventListener("click", loginWithFingerprint);
   showFingerState();
-
-  // On the welcome screen: show the 👆 button and ask for the finger straight away
-  const onLoginScreen = !$("loginScreen").hidden;
-  if (onLoginScreen && getAccount() && getFingerId() && await fingerprintAvailable()) {
-    $("fingerBox").hidden = false;
-    setTimeout(loginWithFingerprint, 400);   // some phones need a tap first; then the 👆 button is there
-  }
+  if (!$("loginScreen").hidden && !$("loginBox").hidden) showFingerButton(true);
 }
 
 setupFingerprint();

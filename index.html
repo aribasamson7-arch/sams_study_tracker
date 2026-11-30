@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap">
   <!-- "?v=7" is a version number. Change it (v=8, v=9...) every time you update the CSS or JS,
        so browsers download the new file instead of using an old saved copy. -->
-  <link rel="stylesheet" href="css/style.css?v=9">
+  <link rel="stylesheet" href="css/style.css?v=10">
   <!-- Apply your saved light/dark choice straight away, so the page doesn't flash white -->
   <script>
     try { if (localStorage.getItem("studyTrackerTheme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}
@@ -35,27 +35,113 @@
       <h1 class="login-greeting"><span id="loginGreeting">Hello</span> <span class="wave" id="loginEmoji">👋</span></h1>
       <p class="login-sub" id="loginSub">Welcome to your study tracker.</p>
 
-      <form id="loginForm" class="login-form">
-        <label for="loginUser">Username</label>
-        <input type="text" id="loginUser" autocomplete="username" required>
-        <label for="loginPass">Password</label>
-        <div class="pass-row">
-          <input type="password" id="loginPass" autocomplete="current-password" required>
-          <button type="button" class="show-pass" id="showPass">Show</button>
+      <!-- ----- LOG IN (for people who already have an account on this device) ----- -->
+      <div id="loginBox">
+        <form id="loginForm" class="login-form">
+          <label for="loginUser">Username</label>
+          <input type="text" id="loginUser" autocomplete="username" autocapitalize="none" required>
+          <label for="loginPass">Password</label>
+          <div class="pass-row">
+            <input type="password" id="loginPass" autocomplete="current-password" required>
+            <button type="button" class="show-pass" id="showPass">Show</button>
+          </div>
+          <p class="login-error" id="loginError" role="alert"></p>
+          <button type="submit" class="btn login-btn" id="loginBtn">Log in →</button>
+        </form>
+        <!-- Fingerprint login (only shown after you turn it on from the Home page) -->
+        <div class="finger-box" id="fingerBox" hidden>
+          <span class="or-line">or</span>
+          <button type="button" class="finger-btn" id="fingerBtn">
+            <span class="finger-icon" id="fingerIcon">👆</span>
+            <span id="fingerText">Log in with fingerprint</span>
+          </button>
         </div>
-        <p class="login-error" id="loginError" role="alert"></p>
-        <button type="submit" class="btn login-btn" id="loginBtn">Log in →</button>
-      </form>
-      <!-- Fingerprint login (only shown after you turn it on from the Home page) -->
-      <div class="finger-box" id="fingerBox" hidden>
-        <span class="or-line">or</span>
-        <button type="button" class="finger-btn" id="fingerBtn">
-          <span class="finger-icon" id="fingerIcon">👆</span>
-          <span id="fingerText">Log in with fingerprint</span>
-        </button>
+        <p class="login-note" id="loginNote">Your data is saved only on this device.</p>
+        <button type="button" class="btn ghost signup-link" id="showSignup">✨ New here? Create an account</button>
+        <button type="button" class="link-btn" id="forgotBtn">Forgot password?</button>
       </div>
-      <p class="login-note" id="loginNote"></p>
-      <button type="button" class="link-btn" id="forgotBtn">Forgot password?</button>
+
+      <!-- ----- FORGOT PASSWORD: choose a new one ----- -->
+      <form id="resetBox" class="login-form" hidden>
+        <p class="hint">Choose a new password for <strong id="resetUser"></strong>. Your units, tasks and marks are kept.</p>
+        <label for="resetPass">New password (at least 6 characters)</label>
+        <input type="password" id="resetPass" autocomplete="new-password" required>
+        <label for="resetPass2">Type it again</label>
+        <input type="password" id="resetPass2" autocomplete="new-password" required>
+        <p class="login-error" id="resetError" role="alert"></p>
+        <button type="submit" class="btn login-btn">Save new password</button>
+        <button type="button" class="link-btn" id="resetCancel">← Back to log in</button>
+      </form>
+
+      <!-- ----- SIGN UP: 4 short steps ----- -->
+      <div id="signupBox" hidden>
+        <div class="steps" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        <p class="step-label" id="stepLabel">Step 1 of 4</p>
+
+        <!-- Step 1: you -->
+        <div class="signup-step" data-step="1">
+          <h2 class="signup-title">👋 Create your account</h2>
+          <label>Your name <input type="text" id="suName" placeholder="e.g. Sam" autocomplete="name"></label>
+          <label>Username (to log in) <input type="text" id="suUser" placeholder="e.g. sam_cs" autocomplete="username" autocapitalize="none"></label>
+          <label>Password (at least 6 characters) <input type="password" id="suPass" autocomplete="new-password"></label>
+          <label>Type the password again <input type="password" id="suPass2" autocomplete="new-password"></label>
+        </div>
+
+        <!-- Step 2: school -->
+        <div class="signup-step" data-step="2" hidden>
+          <h2 class="signup-title">🎓 Your studies</h2>
+          <label>University / college <input type="text" id="suUni" placeholder="e.g. Maseno University"></label>
+          <label>Course <input type="text" id="suCourse" placeholder="e.g. BSc Computer Science"></label>
+          <div class="two-cols">
+            <label>Year of study
+              <select id="suYear">
+                <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option>
+              </select>
+            </label>
+            <label>Semester <input type="text" id="suSemester" placeholder="e.g. Semester 1 · 2026/2027"></label>
+          </div>
+          <label>eLearning / student portal link <span class="optional">(optional)</span> <input type="url" id="suElearning" placeholder="https://..."></label>
+          <label>Class WhatsApp group link <span class="optional">(optional)</span> <input type="url" id="suWhatsapp" placeholder="https://chat.whatsapp.com/..."></label>
+        </div>
+
+        <!-- Step 3: units -->
+        <div class="signup-step" data-step="3" hidden>
+          <h2 class="signup-title">📚 Your units</h2>
+          <button type="button" class="preset-card" id="suPreset">
+            <strong>⚡ Maseno · BSc Computer Science · Year 1</strong>
+            <span>Tap to add all 9 Semester 1 units and the class timetable in one go</span>
+          </button>
+          <p class="hint">Or add your units one by one:</p>
+          <div class="mini-form">
+            <input type="text" id="suUnitCode" placeholder="Code (e.g. CCS 121)">
+            <input type="text" id="suUnitName" placeholder="Unit name">
+            <button type="button" class="btn small" id="suUnitAdd">Add</button>
+          </div>
+          <ul class="list mini-list" id="suUnitList"></ul>
+        </div>
+
+        <!-- Step 4: timetable -->
+        <div class="signup-step" data-step="4" hidden>
+          <h2 class="signup-title">🗓️ Your timetable</h2>
+          <p class="hint">Add your weekly classes. You can skip this and do it later on the Timetable page.</p>
+          <div class="mini-form">
+            <select id="suDay"><option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option><option>Saturday</option></select>
+            <select id="suClassUnit"></select>
+            <input type="text" id="suRoom" placeholder="Venue (e.g. TB2)">
+            <input type="time" id="suStart" aria-label="Start time">
+            <input type="time" id="suEnd" aria-label="End time">
+            <button type="button" class="btn small" id="suClassAdd">Add</button>
+          </div>
+          <ul class="list mini-list" id="suClassList"></ul>
+        </div>
+
+        <p class="login-error" id="signupError" role="alert"></p>
+        <div class="signup-nav">
+          <button type="button" class="btn ghost" id="suBack">← Back</button>
+          <button type="button" class="btn" id="suNext">Next →</button>
+        </div>
+        <button type="button" class="link-btn" id="suCancel">I already have an account</button>
+      </div>
       <!-- Install button (hidden when you are already using the installed app) -->
       <button type="button" class="install-btn install-trigger" hidden>📲 Install as an app</button>
     </div>
@@ -86,23 +172,22 @@
         <button class="nav-btn" data-section="notes" style="--accent:#4f46e5"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg><span>Notes</span></button>
         <button class="nav-btn" data-section="timer" style="--accent:#0891b2"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span><span class="hide-phone">Study </span>Timer</span></button>
         <button class="nav-btn" data-section="grades" style="--accent:#db2777"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Grades</span></button>
-        <!-- A normal link (not a button): opens Maseno eLearning in a new tab -->
-        <a class="nav-btn nav-link nav-extra" style="--accent:#0f766e" href="https://elearning.maseno.ac.ke/?redirect=0" target="_blank" rel="noopener"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span>eLearning</span><span class="chip">↗</span></a>
-        <!-- WhatsApp link: replace the address in href="..." with YOUR link.
-             Class group: https://chat.whatsapp.com/XXXXXXXX   Your number: https://wa.me/2547XXXXXXXX -->
-        <a class="nav-btn nav-link nav-extra" style="--accent:#22a559" id="whatsappLink" href="https://chat.whatsapp.com/YOUR-GROUP-LINK" target="_blank" rel="noopener"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 .8a4 4 0 0 1-1.8-1.8l.8-1-1-2z"/></svg><span>WhatsApp</span><span class="chip">↗</span></a>
+        <!-- eLearning and WhatsApp: each user adds their own links in ⚙️ Profile (hidden if empty) -->
+        <a class="nav-btn nav-link nav-extra" style="--accent:#0f766e" id="elearningLink" href="#" target="_blank" rel="noopener" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span>eLearning</span><span class="chip">↗</span></a>
+        <a class="nav-btn nav-link nav-extra" style="--accent:#22a559" id="whatsappLink" href="#" target="_blank" rel="noopener" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 .8a4 4 0 0 1-1.8-1.8l.8-1-1-2z"/></svg><span>WhatsApp</span><span class="chip">↗</span></a>
         <!-- Log out (a button WITHOUT data-section, so it doesn't open a page) -->
         <button type="button" class="nav-btn logout-btn nav-extra" style="--accent:#64748b" id="logoutBtn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h4v16h-4"/><path d="M10 8l-4 4 4 4M6 12h10"/></svg><span>Log out</span></button>
       </nav>
 
-      <!-- Bottom of the sidebar: who this tracker is for -->
-      <div class="profile">
-        <div class="avatar">CS</div>
-        <div>
-          <div class="profile-name">BSc Computer Science</div>
-          <div class="profile-sub">Year 1 · Maseno University</div>
-        </div>
-      </div>
+      <!-- Bottom of the sidebar: who is logged in. Tap it to open ⚙️ Profile -->
+      <button type="button" class="profile" id="profileBtn" title="My profile">
+        <span class="avatar" id="profileAvatar">?</span>
+        <span class="profile-text">
+          <span class="profile-name" id="profileName"></span>
+          <span class="profile-sub" id="profileSub"></span>
+        </span>
+        <span class="profile-gear">⚙️</span>
+      </button>
     </aside>
 
     <!-- ===== MAIN AREA ===== -->
@@ -114,7 +199,7 @@
         <span class="crumb-root">Study Tracker</span>
         <span class="crumb-sep">›</span>
         <span class="crumb" id="crumb">Home</span>
-        <span class="semester">Semester 1 · 2026/2027</span>
+        <span class="semester" id="semesterLabel"></span>
       </header>
 
   <main class="container">
@@ -165,13 +250,15 @@
         <button type="button" class="tile" data-go="grades" style="--accent:#db2777">
           <span class="tile-icon">🎓</span><span class="tile-title">Grades</span><span class="tile-info" id="tileGrades"></span>
         </button>
-        <a class="tile" href="https://elearning.maseno.ac.ke/?redirect=0" target="_blank" rel="noopener" style="--accent:#0f766e">
+        <a class="tile" id="elearningTile" href="#" target="_blank" rel="noopener" style="--accent:#0f766e" hidden>
           <span class="tile-icon">🌐</span><span class="tile-title">eLearning ↗</span><span class="tile-info">Notes &amp; CAT updates</span>
         </a>
-        <!-- JavaScript copies the WhatsApp address from the sidebar link, so you only change it in one place -->
-        <a class="tile" id="whatsappTile" href="#" target="_blank" rel="noopener" style="--accent:#22a559">
+        <a class="tile" id="whatsappTile" href="#" target="_blank" rel="noopener" style="--accent:#22a559" hidden>
           <span class="tile-icon">💬</span><span class="tile-title">WhatsApp ↗</span><span class="tile-info">Open your class chat</span>
         </a>
+        <button type="button" class="tile" id="profileTile" style="--accent:#d97706">
+          <span class="tile-icon">⚙️</span><span class="tile-title">My profile</span><span class="tile-info" id="tileProfile">Your details &amp; links</span>
+        </button>
         <button type="button" class="tile" id="logoutTile" style="--accent:#64748b">
           <span class="tile-icon">👋</span><span class="tile-title">Log out</span><span class="tile-info">See you next time</span>
         </button>
@@ -207,13 +294,13 @@
         </div>
       </div>
 
-      <!-- Quick link to the university eLearning portal -->
-      <div class="card quick-link">
+      <!-- Quick link to the eLearning portal (only if you added one in ⚙️ Profile) -->
+      <div class="card quick-link" id="elearningCard" hidden>
         <div>
-          <h3>Maseno eLearning</h3>
+          <h3>eLearning</h3>
           <p class="hint">Lecture notes, CAT announcements and updates for your registered units.</p>
         </div>
-        <a class="btn" href="https://elearning.maseno.ac.ke/?redirect=0" target="_blank" rel="noopener">Open eLearning ↗</a>
+        <a class="btn" id="elearningBtn" href="#" target="_blank" rel="noopener">Open eLearning ↗</a>
       </div>
     </section>
 
@@ -238,7 +325,7 @@
     <!-- ===== TIMETABLE ===== -->
     <section id="timetable" class="section">
       <h2>Weekly timetable</h2>
-      <p class="hint">Semester 1, 2026/2027. Classes changed? Add, edit (✎) or delete (✕) them here. Changes are saved in this browser.</p>
+      <p class="hint">Classes changed? Add, edit (✎) or delete (✕) them here. Changes are saved on this device.</p>
 
       <!-- Form to add a class, or edit one (JavaScript switches between the two) -->
       <form class="card form" id="classForm">
@@ -261,7 +348,7 @@
 
       <!-- JavaScript puts one card per day in here -->
       <div class="week" id="weekGrid"></div>
-      <p class="hint"><button type="button" class="btn small ghost" id="ttRestore">Restore original timetable</button></p>
+      <p class="hint" id="ttRestoreRow" hidden><button type="button" class="btn small ghost" id="ttRestore">Restore original timetable</button></p>
     </section>
 
     <!-- ===== TASKS ===== -->
@@ -416,6 +503,30 @@
     </form>
   </div>
 
+  <!-- ===== POP-UP: MY PROFILE ===== -->
+  <div class="modal" id="profileModal" hidden>
+    <form class="modal-card profile-form" id="profileForm" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
+      <button type="button" class="icon-btn modal-close" id="profileClose" aria-label="Close">✕</button>
+      <h3 id="profileTitle">⚙️ My profile</h3>
+      <p class="hint">Logged in as <strong id="pfUser"></strong></p>
+      <label>Your name <input type="text" id="pfName" required></label>
+      <label>University / college <input type="text" id="pfUni"></label>
+      <label>Course <input type="text" id="pfCourse"></label>
+      <div class="two-cols">
+        <label>Year of study
+          <select id="pfYear"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select>
+        </label>
+        <label>Semester <input type="text" id="pfSemester" placeholder="e.g. Semester 1 · 2026/2027"></label>
+      </div>
+      <label>eLearning / student portal link <span class="optional">(optional)</span> <input type="url" id="pfElearning" placeholder="https://..."></label>
+      <label>Class WhatsApp group link <span class="optional">(optional)</span> <input type="url" id="pfWhatsapp" placeholder="https://chat.whatsapp.com/..."></label>
+      <div class="modal-buttons">
+        <button type="button" class="btn small danger" id="pfDelete">Delete my account</button>
+        <button type="submit" class="btn">Save</button>
+      </div>
+    </form>
+  </div>
+
   <!-- ===== POP-UP: ADD NOTES (step 1: choose unit, step 2: choose files) ===== -->
   <div class="modal" id="noteModal" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="noteModalTitle">
@@ -461,6 +572,6 @@
   <!-- Small pop-up message, e.g. "Task added ✓" -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/app.js?v=9"></script>
+  <script src="js/app.js?v=10"></script>
 </body>
 </html>

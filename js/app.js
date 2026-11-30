@@ -25,6 +25,8 @@
     15. Notes (lecture notes saved by unit + reader)
     16. Start the app
     17. Fingerprint login
+    18. Upload a timetable (the app reads PDFs and photos)
+    19. Course & university picker (type "CS", "BHR", "UON"...)
    ========================================================= */
 
 
@@ -2487,3 +2489,881 @@ function setupFingerprint() {
 }
 
 setupFingerprint();
+
+
+/* ---------------------------------------------------------
+   18. UPLOAD A TIMETABLE (the app reads it for you)
+   - PDF: the text is read with PDF.js (the same library the
+     Notes reader uses).
+   - Photo / screenshot: the text is read with Tesseract.js
+     (free "OCR" = it recognises letters in pictures).
+   Then the app looks for:
+     days (MON, Tuesday...), times (7, 8, 9... or 9am-12pm),
+     unit codes (CCS 121, CIR103A, or just 115) and venues (TB2).
+   It understands two kinds of timetables:
+     1. GRID: days down the side, hours across the top
+        (like the Maseno department timetable)
+     2. LIST: lines like "Monday CCS 115 (TB2) 9am-12pm"
+   You always check the result before it is saved.
+   --------------------------------------------------------- */
+const TESSERACT_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+const DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+let importTarget = "app";      // "app" = the Timetable page, "signup" = step 4 of sign up
+let importResult = null;       // what the reader found: { groups: { "CCS 1": [classes] }, ... }
+
+// --- Small "readers" for pieces of text ---
+
+// "MON", "Tue", "WEDNESDAY", even typos like "Wensday" -> "Monday", "Tuesday", "Wednesday"
+function readDay(text) {
+  const m = String(text).toLowerCase().match(/\b(mon|monday|tue|tues|tuesday|wed|weds|wednesday|wensday|wenesday|wednsday|thu|thur|thurs|thursday|thrusday|fri|friday|sat|saturday|sun|sunday)\b/);
+  if (!m) return null;
+  const start = m[1].replace("wen", "wed").replace("thr", "thu").slice(0, 3);
+  return { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" }[start];
+}
+
+// A time-slot heading like "7", "08", "7:00", "7.00am", "0700-0800", "8-9" -> { h, m, ap, endH, endM, endAp }
+// (3-digit numbers like "121" are unit codes, not times, so they are ignored)
+function readHourHeading(text) {
+  const t = String(text).trim().toLowerCase().replace(/\s+/g, "");
+  const part = "(\\d{1,2}(?:[:.]\\d{2})?|\\d{4})(am|pm)?";
+  const m = t.match(new RegExp("^" + part + "(?:[-–]" + part + ")?$"));
+  if (!m) return null;
+  const split = function (str) {
+    if (/^\d{4}$/.test(str)) return [Number(str.slice(0, 2)), Number(str.slice(2))];
+    const bits = str.split(/[:.]/);
+    return [Number(bits[0]), Number(bits[1] || 0)];
+  };
+  const a = split(m[1]);
+  const b = m[3] ? split(m[3]) : null;
+  if (a[0] > 23 || a[1] > 59 || (b && (b[0] > 23 || b[1] > 59))) return null;
+  return { h: a[0], m: a[1], ap: m[2] || null, endH: b ? b[0] : null, endM: b ? b[1] : 0, endAp: m[4] || null };
+}
+
+// Turn an hour like 3 (no am/pm) into 24-hour time. University classes run about 7am - 9pm,
+// so 1 to 6 means afternoon / evening.
+function to24(h, ap) {
+  if (ap === "pm" && h < 12) return h + 12;
+  if (ap === "am" && h === 12) return 0;
+  if (!ap && h >= 1 && h <= 6) return h + 12;
+  return h;
+}
+function hhmm(minutes) {
+  return String(Math.floor(minutes / 60)).padStart(2, "0") + ":" + String(minutes % 60).padStart(2, "0");
+}
+
+// Find a unit code in some text: "CCS 121", "CIR103A", "117 A", "MAS-103" -> { letters, digits, suffix, raw }
+function readUnitCode(text, allowNumberOnly) {
+  const t = String(text).toUpperCase();
+  let m = t.match(/\b([A-Z]{2,4})\s?-?(\d{3,4})\s?([A-Z])?(?![A-Z0-9])/);
+  if (m) return { letters: m[1], digits: m[2], suffix: m[3] || "", raw: m[0].trim() };
+  if (allowNumberOnly) {
+    m = t.match(/(?:^|[\s(])(\d{3})\s?([A-Z])?(?![A-Z0-9])/);
+    if (m) return { letters: "", digits: m[1], suffix: m[2] || "", raw: m[0].trim() };
+  }
+  return null;
+}
+
+// The venue is usually in brackets: "115 (LAB 3,4)" -> "LAB 3,4". Also works if the ")" is missing.
+function readVenue(text, codeRaw) {
+  const t = String(text).replace(/\s+/g, " ").trim();
+  const inBrackets = t.match(/\(([^)]*)\)?/);
+  if (inBrackets && !/\d\s*(am|pm)|\d[:.]\d\d/i.test(inBrackets[1])) return inBrackets[1].trim();
+  const known = t.match(/\b(online|virtual|zoom|(?:lab|lt|tb|nl|hall|room|rm|lh|cr)\s*[-\s]?\d+[\w,&\s]*)/i);
+  if (known) return known[1].trim().toUpperCase().replace(/^ONLINE$/, "Online");
+  const rest = t.replace(codeRaw || "", "").replace(/[()]/g, "").trim();
+  return rest.length > 0 && rest.length <= 15 ? rest : "";
+}
+
+// Turn a unit code that was found into one of the user's units if possible:
+// "115" + their unit "CCS 115" -> "CCS 115";  "CIR103A" -> "CIR 103"
+function matchToUnits(found, units, groupLetters) {
+  const same = units.find(function (u) {
+    const m = u.code.toUpperCase().match(/([A-Z]+)\s*-?(\d+)/);
+    return m && m[2] === found.digits && (!found.letters || m[1] === found.letters);
+  });
+  if (same) return { code: same.code, known: true };
+  const letters = found.letters || groupLetters || "";
+  return { code: (letters ? letters + " " : "") + found.digits, known: false };
+}
+
+// --- Turning a file into pieces of text with their positions on the page ---
+
+// PDF: every piece of text with x / y (y counted from the top)
+async function readPdfPieces(file) {
+  const pdfjsLib = await loadPdfJs();
+  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+  const pages = [];
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const page = await pdf.getPage(n);
+    const viewport = page.getViewport({ scale: 1 });
+    const content = await page.getTextContent();
+    pages.push(content.items.filter(function (i) { return i.str && i.str.trim(); }).map(function (i) {
+      const h = Math.hypot(i.transform[2], i.transform[3]) || i.height || 8;
+      return { text: i.str.trim(), x: i.transform[4], y: viewport.height - i.transform[5] - h * 0.35, w: i.width || h * i.str.length * 0.5, h: h };
+    }));
+  }
+  return pages;
+}
+
+function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  return new Promise(function (resolve, reject) {
+    const script = document.createElement("script");
+    script.src = TESSERACT_URL;
+    script.onload = function () { resolve(window.Tesseract); };
+    script.onerror = function () { reject(new Error("no internet to load the picture reader")); };
+    document.head.appendChild(script);
+  });
+}
+
+// Make a photo easier to read: bigger, black & white, and without the table lines
+// (lines touching the numbers confuse the reader: "7" next to a line can look like "J")
+async function cleanPicture(file) {
+  const img = await createImageBitmap(file);
+  const scale = Math.min(2, 4000 / Math.max(img.width, img.height));   // about 2x bigger, but not huge
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(img.width * scale);
+  canvas.height = Math.round(img.height * scale);
+  const g = canvas.getContext("2d");
+  g.imageSmoothingQuality = "high";
+  g.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const W = canvas.width, H = canvas.height;
+  const pic = g.getImageData(0, 0, W, H);
+  const px = pic.data;
+
+  // 1. grey levels, then pick the best black/white cut-off ("Otsu's method")
+  const grey = new Uint8Array(W * H);
+  const histogram = new Array(256).fill(0);
+  for (let i = 0; i < grey.length; i++) {
+    grey[i] = Math.round(px[i * 4] * 0.3 + px[i * 4 + 1] * 0.59 + px[i * 4 + 2] * 0.11);
+    histogram[grey[i]]++;
+  }
+  let sum = 0; for (let v = 0; v < 256; v++) sum += v * histogram[v];
+  let sumB = 0, countB = 0, bestCut = 128, bestScore = 0;
+  for (let v = 0; v < 256; v++) {
+    countB += histogram[v]; if (!countB) continue;
+    const countF = grey.length - countB; if (!countF) break;
+    sumB += v * histogram[v];
+    const between = countB * countF * Math.pow(sumB / countB - (sum - sumB) / countF, 2);
+    if (between > bestScore) { bestScore = between; bestCut = v; }
+  }
+  const dark = new Uint8Array(W * H);
+  for (let i = 0; i < grey.length; i++) dark[i] = grey[i] < bestCut ? 1 : 0;
+
+  // 2. wipe long straight lines (the table borders)
+  const longDown = Math.max(40 * scale, H * 0.03), longAcross = Math.max(60 * scale, W * 0.04);
+  for (let x = 0; x < W; x++) {
+    let run = 0;
+    for (let y = 0; y <= H; y++) {
+      if (y < H && dark[y * W + x]) run++;
+      else { if (run > longDown) for (let k = y - run; k < y; k++) dark[k * W + x] = 2; run = 0; }
+    }
+  }
+  for (let y = 0; y < H; y++) {
+    let run = 0;
+    for (let x = 0; x <= W; x++) {
+      if (x < W && dark[y * W + x] === 1) run++;
+      else { if (run > longAcross) for (let k = x - run; k < x; k++) dark[y * W + k] = 2; run = 0; }
+    }
+  }
+  for (let i = 0; i < dark.length; i++) {
+    const v = dark[i] === 1 ? 0 : 255;
+    px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = v;
+  }
+  g.putImageData(pic, 0, 0);
+  return canvas;
+}
+
+// Photo / screenshot: recognise the words and where they are
+async function readImagePieces(file, showStatus) {
+  const Tesseract = await loadTesseract();
+  showStatus("Cleaning up the picture…");
+  const picture = await cleanPicture(file);
+  const worker = await Tesseract.createWorker("eng", 1, {
+    logger: function (m) {
+      if (m.status === "recognizing text") showStatus("Reading the picture… " + Math.round(m.progress * 100) + "%");
+      else if (m.status) showStatus("Getting the picture reader ready (the first time can take a minute)…");
+    }
+  });
+  await worker.setParameters({ tessedit_pageseg_mode: "6" });   // "6" = one block of text, best for tables
+  const result = await worker.recognize(picture);
+  await worker.terminate();
+  return [result.data.words.filter(function (w) { return w.text.trim() && w.confidence > 30; }).map(function (w) {
+    return { text: w.text.trim(), x: w.bbox.x0, y: (w.bbox.y0 + w.bbox.y1) / 2, w: w.bbox.x1 - w.bbox.x0, h: w.bbox.y1 - w.bbox.y0 };
+  })];
+}
+
+// Put pieces that are on the same line together (sorted left to right)
+function groupIntoLines(pieces) {
+  const sorted = pieces.slice().sort(function (a, b) { return a.y - b.y; });
+  const lines = [];
+  sorted.forEach(function (p) {
+    const line = lines.find(function (l) { return Math.abs(l.y - p.y) < Math.max(3, p.h * 0.45); });
+    if (line) line.pieces.push(p); else lines.push({ y: p.y, pieces: [p] });
+  });
+  lines.forEach(function (l) { l.pieces.sort(function (a, b) { return a.x - b.x; }); });
+  return lines;
+}
+
+// Join pieces that touch (small gap) into "chunks": "CCS" + "1" -> "CCS 1"
+function chunksOf(line) {
+  const chunks = [];
+  line.pieces.forEach(function (p) {
+    const last = chunks[chunks.length - 1];
+    if (last && p.x - (last.x + last.w) < Math.max(p.h * 0.7, 4)) {
+      last.text += " " + p.text;
+      last.w = p.x + p.w - last.x;
+    } else {
+      chunks.push({ text: p.text, x: p.x, y: p.y, w: p.w, h: p.h });
+    }
+  });
+  return chunks;
+}
+
+// --- Reader 1: GRID timetables (hours across the top, days down the side) ---
+function readGrid(pages, units) {
+  const groups = {};                 // "CCS 1" -> list of classes
+  let header = null;                 // the time slots: [{ left, right, start, end }]
+  let gridLeft = 0;                  // where the grid starts (left of it are the day / group labels)
+  let day = null, group = "";        // carried over from one page to the next
+
+  pages.forEach(function (pieces) {
+    const lines = groupIntoLines(pieces);
+
+    // 1. Find the line with the hours: the line with the most "7", "8", "9"... in it (at least 4)
+    let best = null;
+    lines.forEach(function (l) {
+      const hours = l.pieces.map(function (p) { return { p: p, t: readHourHeading(p.text) }; }).filter(function (x) { return x.t; });
+      // most of the line must be times (so a row of classes is never mistaken for the hours line)
+      if (hours.length >= 4 && hours.length >= l.pieces.length * 0.6 && (!best || hours.length > best.hours.length)) best = { line: l, hours: hours };
+    });
+    let headerY = -Infinity;
+    if (best) {
+      headerY = best.line.y;
+      // work out 24-hour times: they go up from left to right (7, 8 ... 12, 1, 2 means 1pm, 2pm)
+      let previous = -1;
+      const slots = best.hours.map(function (x) {
+        let start = x.t.ap ? to24(x.t.h, x.t.ap) : x.t.h;
+        if (!x.t.ap && previous >= 0) { while (start <= previous && start + 12 <= 23) start += 12; }
+        if (!x.t.ap && previous < 0 && start >= 1 && start <= 6) start += 12;
+        previous = start;
+        let end = null;
+        if (x.t.endH !== null) { end = x.t.endAp ? to24(x.t.endH, x.t.endAp) : x.t.endH; while (end <= start && end + 12 <= 24) end += 12; }
+        return { center: x.p.x + x.p.w / 2, x: x.p.x, start: start * 60 + x.t.m, end: end === null ? null : end * 60 + x.t.endM };
+      });
+      header = slots.map(function (s, i) {
+        const prev = slots[i - 1], next = slots[i + 1];
+        const halfLeft = prev ? (s.center - prev.center) / 2 : (next ? (next.center - s.center) / 2 : 20);
+        const halfRight = next ? (next.center - s.center) / 2 : halfLeft;
+        const end = s.end !== null ? s.end : (next ? next.start : s.start + (prev ? s.start - prev.start : 60));
+        return { left: s.center - halfLeft, right: s.center + halfRight, start: s.start, end: end };
+      });
+    }
+    if (!header) return;
+    if (best) {
+      // the grid starts a little before the first hour heading (labels like "CCS 1" sit just left of it)
+      const firstGap = best.hours[1].p.x - best.hours[0].p.x;
+      gridLeft = Math.max(header[0].left, best.hours[0].p.x - firstGap * 0.3);
+      header[0].left = gridLeft;
+    }
+
+    // 2. Labels on the left (days and groups like "CCS 1"), and the pieces inside the grid
+    const rowStarts = [];             // { y, day, group }
+    const cellPieces = [];
+    lines.forEach(function (l) {
+      if (l.y <= headerY + 1) return;  // above / on the hours line
+      chunksOf(l).forEach(function (c) {
+        if (c.x + c.w / 2 < gridLeft) {
+          // a label: maybe "MON", maybe "CCS 1", maybe "MON CCS 1"
+          const d = readDay(c.text.split(" ")[0]);
+          const rest = d ? c.text.split(" ").slice(1).join(" ") : c.text;
+          let row = rowStarts.find(function (r) { return Math.abs(r.y - c.y) < c.h * 0.6; });
+          if (!row) { row = { y: c.y, day: null, group: null }; rowStarts.push(row); }
+          if (d) row.day = d;
+          if (rest && !/^(day|group|grou|p|time)$/i.test(rest.trim()) && rest.length <= 15) row.group = (row.group ? row.group + " " : "") + rest.trim();
+          else if (!d && /^\d$/.test(c.text.trim()) && row.group) row.group += " " + c.text.trim();
+        }
+      });
+      l.pieces.forEach(function (p) {
+        if (p.x + p.w / 2 >= gridLeft) cellPieces.push(p);
+      });
+    });
+    rowStarts.sort(function (a, b) { return a.y - b.y; });
+    // fill in the day / group for every row (a row without a day label has the same day as the row above)
+    rowStarts.forEach(function (r) {
+      if (r.day) { day = r.day; if (!r.group) group = ""; }
+      else r.day = day;
+      if (r.group) group = r.group; else r.group = group;
+    });
+
+    // 3. Put every piece of text in its cell (row + time slot)
+    const cells = {};   // "rowIndex|slotIndex" -> text
+    cellPieces.sort(function (a, b) { return a.y - b.y || a.x - b.x; }).forEach(function (p) {
+      let rowIndex = -1;
+      rowStarts.forEach(function (r, i) { if (r.y <= p.y + p.h * 0.6) rowIndex = i; });
+      const slotIndex = header.findIndex(function (s) { const c = p.x + p.w / 2; return c >= s.left && c < s.right; });
+      if (slotIndex < 0) return;
+      const key = rowIndex + "|" + slotIndex;
+      cells[key] = (cells[key] ? cells[key] + " " : "") + p.text;
+    });
+
+    // 4. Read each cell, and join the same unit in neighbouring hours: 115,115,115 at 9,10,11 -> 9:00-12:00
+    const rowsUsed = Object.keys(cells).map(function (k) { return Number(k.split("|")[0]); })
+      .filter(function (v, i, a) { return a.indexOf(v) === i; });
+    rowsUsed.forEach(function (rowIndex) {
+      const row = rowIndex >= 0 ? rowStarts[rowIndex] : { day: day, group: group };
+      if (!row.day) return;
+      const groupName = (row.group || "").replace(/\s+/g, " ").trim().toUpperCase().replace(/^([A-Z]+)(\d)/, "$1 $2") || "My class";
+      const groupLetters = (groupName.match(/^[A-Za-z]{2,4}/) || [""])[0].toUpperCase();
+      let open = null;
+      header.forEach(function (slot, slotIndex) {
+        const text = cells[rowIndex + "|" + slotIndex];
+        const code = text ? readUnitCode(text, true) : null;
+        const same = open && code && open.found.digits === code.digits && open.found.letters === code.letters && open.found.suffix === code.suffix && open.lastSlot === slotIndex - 1;
+        if (same) {
+          open.end = slot.end;
+          open.lastSlot = slotIndex;
+          if (!open.venue) open.venue = readVenue(text, code.raw);   // the venue may only be written in a later hour
+          return;
+        }
+        if (open) addFoundClass(groups, groupName, open, units, groupLetters);
+        open = code ? { found: code, day: row.day, start: slot.start, end: slot.end, lastSlot: slotIndex, venue: readVenue(text, code.raw), raw: text } : null;
+      });
+      if (open) addFoundClass(groups, groupName, open, units, groupLetters);
+    });
+  });
+  return groups;
+}
+
+function addFoundClass(groups, groupName, c, units, groupLetters) {
+  const match = matchToUnits(c.found, units, groupLetters);
+  if (!groups[groupName]) groups[groupName] = [];
+  groups[groupName].push({
+    day: c.day, unit: match.code, known: match.known, room: c.venue,
+    start: hhmm(c.start), end: hhmm(c.end),
+    raw: (c.found.letters + c.found.digits + c.found.suffix) || c.raw
+  });
+}
+
+// --- Reader 2: LIST timetables / pasted text: "Monday CCS 115 (TB2) 9am-12pm" ---
+// A time range like "9am-12pm", "9:00 - 12:00", "10-12", "7.00 to 9.00am" (not "115 - 9", which is a unit + a time)
+const TIME_RANGE = /(?<![\d:.])(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?\s*(?:-|–|—|to)\s*(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?(?!\d)/i;
+
+function readTimeRange(text) {
+  const m = String(text).match(TIME_RANGE);
+  if (!m) return null;
+  let sh = Number(m[1]), eh = Number(m[4]);
+  const sm = Number(m[2] || 0), em = Number(m[5] || 0);
+  let sap = m[3] ? m[3].toLowerCase() : null, eap = m[6] ? m[6].toLowerCase() : null;
+  if (sh > 23 || eh > 23) return null;
+  if (!sap && eap) sap = (sh % 12) > (eh % 12) ? "am" : eap;   // "10-12pm" -> 10am, "1-3pm" -> 1pm
+  let start = to24(sh, sap), end = to24(eh, eap || (start >= 12 && eh < 12 ? "pm" : null));
+  if (end <= start) end += 12;
+  if (end > 24) return null;
+  return { start: hhmm(start * 60 + sm), end: hhmm(end * 60 + em), raw: m[0] };
+}
+
+function readList(lines, units) {
+  const found = [];
+  let day = null;
+  const codePattern = /(?<![\d:.A-Z])(?:([A-Z]{2,4})\s?-?(\d{3,4})|(\d{3}))\s?([A-Z])?(?![A-Z0-9])/g;
+  lines.forEach(function (original) {
+    // tidy up typos: "10aam" -> "10am", "3 p.m." -> "3pm"
+    const line = String(original).replace(/(\d)\s*a+\.?\s*m\b\.?/gi, "$1am").replace(/(\d)\s*p+\.?\s*m\b\.?/gi, "$1pm");
+    const dayHere = readDay(line);
+    if (dayHere) day = dayHere;
+    // every unit code on the line starts a "piece": "115(TB2)(9am-12pm)", "MAS103(TB2)(3pm-5pm)"
+    const upper = line.toUpperCase();
+    const codes = [];
+    let m;
+    codePattern.lastIndex = 0;
+    while ((m = codePattern.exec(upper)) !== null) {
+      if (readDay(m[1] || "")) continue;   // "MON 115" -> MON is a day, not part of a unit code
+      codes.push({ index: m.index, raw: m[0], letters: m[1] || "", digits: m[2] || m[3], suffix: m[4] || "" });
+    }
+    const prefix = codes.length ? line.slice(0, codes[0].index) : "";
+    codes.forEach(function (code, i) {
+      const piece = line.slice(code.index, i + 1 < codes.length ? codes[i + 1].index : line.length);
+      const time = readTimeRange(piece) || (i === 0 ? readTimeRange(prefix) : null);   // "Tue 10-12 CCS 119"
+      const pieceDay = readDay(piece) || day;
+      if (!time || !pieceDay) return;
+      const venueText = piece.slice(code.raw.length).replace(time.raw, " ").replace(/\(\s*\)/g, " ").replace(/^[\s:\-–]+|[\s:\-–]+$/g, "");
+      const match = matchToUnits(code, units, "");
+      found.push({ day: pieceDay, unit: match.code, known: match.known, room: readVenue(venueText, ""), start: time.start, end: time.end, raw: code.letters + code.digits + code.suffix });
+    });
+  });
+  return found.length ? { "My classes": found } : {};
+}
+
+// --- Read a file or pasted text, then show the "check your classes" window ---
+function myUnitsForImport() {
+  return importTarget === "signup" ? signupUnits : data.units;
+}
+
+async function readTimetable(source, showStatus) {
+  const units = myUnitsForImport();
+  let groups = {};
+  if (typeof source === "string") {
+    groups = readList(source.split(/\n+/), units);
+  } else {
+    const isPdf = source.type === "application/pdf" || /\.pdf$/i.test(source.name);
+    const isImage = source.type.startsWith("image/");
+    if (!isPdf && !isImage) throw new Error("Please choose a PDF or a picture (photo / screenshot).");
+    showStatus(isPdf ? "Reading the PDF…" : "Getting the picture reader ready…");
+    const pages = isPdf ? await readPdfPieces(source) : await readImagePieces(source, showStatus);
+    if (pages.every(function (p) { return p.length === 0; })) throw new Error(isPdf ? "This PDF has no text in it (it is a scanned picture). Take a screenshot of it and upload that instead." : "No text found in the picture. Try a clearer, straight photo.");
+    groups = readGrid(pages, units);
+    if (Object.keys(groups).length === 0) {
+      // not a grid: read it line by line instead
+      const lines = [];
+      pages.forEach(function (p) { groupIntoLines(p).forEach(function (l) { lines.push(chunksOf(l).map(function (c) { return c.text; }).join("  ")); }); });
+      groups = readList(lines, units);
+    }
+  }
+  // sort each group's classes by day and time
+  Object.keys(groups).forEach(function (g) {
+    groups[g].sort(function (a, b) { return DAY_ORDER.indexOf(a.day) - DAY_ORDER.indexOf(b.day) || a.start.localeCompare(b.start); });
+  });
+  return groups;
+}
+
+async function startImport(source, target) {
+  importTarget = target;
+  const statusEl = target === "signup" ? $("suImportStatus") : $("ttImportStatus");
+  const showStatus = function (text) { statusEl.textContent = text; };
+  showStatus("Reading your timetable… ⏳");
+  try {
+    const groups = await readTimetable(source, showStatus);
+    const names = Object.keys(groups);
+    if (names.length === 0) {
+      showStatus("😕 Couldn't find any classes in that. Make sure it shows days, times and unit codes, or add your classes by hand.");
+      return;
+    }
+    showStatus("");
+    importResult = groups;
+    openImportReview();
+  } catch (error) {
+    console.log("Timetable import:", error);
+    showStatus("😕 " + error.message);
+  }
+}
+
+// Which group is probably yours? The one with the most of YOUR units in it.
+function guessGroup(groups) {
+  let best = Object.keys(groups)[0], bestScore = -1;
+  Object.keys(groups).forEach(function (g) {
+    const units = {};
+    groups[g].forEach(function (c) { if (c.known) units[c.unit] = true; });
+    const score = Object.keys(units).length;
+    if (score > bestScore) { best = g; bestScore = score; }
+  });
+  return best;
+}
+
+function openImportReview() {
+  const names = Object.keys(importResult);
+  $("importGroup").innerHTML = names.map(function (g) {
+    return '<option value="' + escapeHTML(g) + '">' + escapeHTML(g) + " (" + importResult[g].length + " classes)</option>";
+  }).join("");
+  $("importGroup").value = guessGroup(importResult);
+  $("importGroupRow").hidden = names.length < 2;
+  $("importReplaceRow").hidden = importTarget === "signup";
+  $("importReplace").checked = false;
+  renderImportList();
+  $("importModal").hidden = false;
+}
+
+function renderImportList() {
+  const list = importResult[$("importGroup").value] || [];
+  // tick the classes of YOUR units; if none of them are your units (or you have none yet), tick everything
+  const tickOnlyKnown = myUnitsForImport().length > 0 && list.some(function (c) { return c.known; });
+  const dayOptions = DAY_ORDER.slice(0, 6);
+  $("importList").innerHTML = list.map(function (c, i) {
+    const ticked = tickOnlyKnown ? c.known : true;
+    return '<li class="import-row">' +
+      '<input type="checkbox" class="import-tick" data-i="' + i + '"' + (ticked ? " checked" : "") + ' aria-label="Use this class">' +
+      '<div class="import-fields">' +
+        '<select data-f="day">' + dayOptions.map(function (d) { return "<option" + (d === c.day ? " selected" : "") + ">" + d + "</option>"; }).join("") + "</select>" +
+        '<input data-f="unit" value="' + escapeHTML(c.unit) + '" aria-label="Unit">' +
+        '<input data-f="room" value="' + escapeHTML(c.room) + '" placeholder="Venue" aria-label="Venue">' +
+        '<input type="time" data-f="start" value="' + c.start + '" aria-label="Start">' +
+        '<input type="time" data-f="end" value="' + c.end + '" aria-label="End">' +
+      "</div>" +
+      '<span class="import-raw" title="What the timetable said">' + escapeHTML(c.raw) + (c.known ? "" : " · new unit") + "</span>" +
+      "</li>";
+  }).join("");
+  updateImportCount();
+  $("importSummary").textContent = "Found " + list.length + " class" + (list.length === 1 ? "" : "es") +
+    (Object.keys(importResult).length > 1 ? " for this group. Pick your group below if it's not the right one." : ".");
+}
+
+function updateImportCount() {
+  const n = document.querySelectorAll(".import-tick:checked").length;
+  $("importSave").textContent = "Add " + n + " class" + (n === 1 ? "" : "es");
+  $("importSave").disabled = n === 0;
+}
+
+// Save the ticked classes (and any new units) to the account or to the sign-up lists
+function saveImport() {
+  const chosen = [];
+  document.querySelectorAll(".import-row").forEach(function (row) {
+    if (!row.querySelector(".import-tick").checked) return;
+    const get = function (f) { return row.querySelector('[data-f="' + f + '"]').value.trim(); };
+    const c = { id: makeId(), day: get("day"), unit: get("unit").toUpperCase(), room: get("room") || "-", start: get("start"), end: get("end") };
+    if (c.unit && c.start && c.end && c.end > c.start) chosen.push(c);
+  });
+  const units = myUnitsForImport();
+  const knownNames = masenoUnits();   // if it's a Maseno CS unit, we already know its full name
+  let newUnits = 0;
+  chosen.forEach(function (c) {
+    if (!units.some(function (u) { return u.code.toUpperCase() === c.unit; })) {
+      const known = knownNames.find(function (u) { return u.code === c.unit; });
+      units.push(known || { id: makeId(), code: c.unit, name: c.unit + " (add the full name on the Units page)", credits: 3, lecturer: "", cat: null, exam: null });
+      newUnits++;
+    }
+  });
+  if (importTarget === "signup") {
+    chosen.forEach(function (c) { signupClasses.push(c); });
+    renderSignupClasses();
+  } else {
+    if ($("importReplace").checked) data.timetable = [];
+    chosen.forEach(function (c) { data.timetable.push(c); });
+    saveData();
+    renderAll();
+  }
+  $("importModal").hidden = true;
+  toast("Added " + chosen.length + " class" + (chosen.length === 1 ? "" : "es") + " ✓" +
+    (newUnits ? " (+" + newUnits + " new unit" + (newUnits === 1 ? "" : "s") + ")" : ""));
+}
+
+function setupTimetableImport() {
+  $("ttImportFile").addEventListener("change", function () {
+    if (this.files[0]) startImport(this.files[0], "app");
+    this.value = "";
+  });
+  $("suImportFile").addEventListener("change", function () {
+    if (this.files[0]) startImport(this.files[0], "signup");
+    this.value = "";
+  });
+  $("ttPasteBtn").addEventListener("click", function () { $("ttPasteBox").hidden = !$("ttPasteBox").hidden; });
+  $("ttPasteRead").addEventListener("click", function () {
+    if ($("ttPasteText").value.trim()) startImport($("ttPasteText").value, "app");
+  });
+  $("importGroup").addEventListener("change", renderImportList);
+  $("importList").addEventListener("change", function (event) { if (event.target.classList.contains("import-tick")) updateImportCount(); });
+  $("importSave").addEventListener("click", saveImport);
+  $("importCancel").addEventListener("click", function () { $("importModal").hidden = true; });
+  $("importClose").addEventListener("click", function () { $("importModal").hidden = true; });
+}
+
+setupTimetableImport();
+
+
+/* ---------------------------------------------------------
+   19. COURSE & UNIVERSITY PICKER
+   Type a short form ("CS", "BHR", "BCOM", "UON", "JKUAT")
+   or any word ("nurs", "human resource") and matching
+   courses / universities pop up. Tap one to fill the box.
+   Each line: "Full name | SHORT FORMS separated by spaces"
+   Add more lines to the lists if your course is missing!
+   --------------------------------------------------------- */
+const KENYA_COURSES = `
+BSc Computer Science | CS BSCCS CCS COMPSCI COMP
+BSc Information Technology | IT BIT BSCIT
+BSc Software Engineering | SE BSE SWE
+BSc Computer Technology | CT CCT BSCCT
+Bachelor of Business Information Technology | BBIT
+BSc Information Systems | IS BIS
+BSc Information Science | INFOSCI
+BSc Cyber Security and Forensics | CYBER CSF CYB
+BSc Data Science | DS DATA
+BSc Computer Engineering | CPE COMPENG
+BSc Mathematics | MATH MATHS
+BSc Mathematics and Computer Science | MCS MATHCS
+BSc Statistics | STAT STATS
+BSc Applied Statistics with Computing | ASC
+BSc Actuarial Science | AS ACT ACTUARIAL
+BSc Physics | PHY PHYS
+BSc Chemistry | CHEM
+BSc Industrial Chemistry | IC INDCHEM
+BSc Analytical Chemistry | ACHEM
+BSc Biochemistry | BCH BIOCHEM
+BSc Microbiology | MICRO MCB
+BSc Biotechnology | BT BIOTECH
+BSc Biology | BIO
+BSc Botany | BOT
+BSc Zoology | ZOO
+BSc Environmental Science | ENV BES ENVSCI
+BSc Geology | GEOL
+BSc Meteorology | MET METEO
+BSc Renewable Energy | RENEW RE
+BSc Agriculture | AGRI AG BSCAG
+BSc Agricultural Economics | AGEC AGRIECON
+BSc Agribusiness Management | AGRIBIZ ABM
+BSc Horticulture | HORT
+BSc Animal Science | ANS ANIMAL
+BSc Food Science and Technology | FST FOOD
+BSc Human Nutrition and Dietetics | HND NUTR NUTRITION
+Bachelor of Veterinary Medicine | BVM VET
+BSc Fisheries and Aquatic Sciences | FISH FAS
+BSc Forestry | FOR FOREST
+BSc Wildlife Management | WILD WLM
+BSc Range Management | RM RANGE
+Bachelor of Medicine and Bachelor of Surgery | MBCHB MED MEDICINE
+Bachelor of Dental Surgery | BDS DENT
+Bachelor of Pharmacy | BPHARM PHARM
+BSc Nursing | BSN NUR NURSING BSCN
+BSc Clinical Medicine | BCM CLINMED CO
+BSc Medical Laboratory Science | MLS BMLS LAB
+BSc Public Health | PH BPH
+BSc Community Health and Development | CHD CH
+BSc Environmental Health | EH
+BSc Health Records and Information Management | HRIM HRI
+BSc Physiotherapy | PT PHYSIO
+BSc Medical Radiography | RAD RADIO
+BSc Optometry | OPT
+Bachelor of Commerce | BCOM COM
+Bachelor of Business Management | BBM
+Bachelor of Business Administration | BBA
+Bachelor of Business in Human Resource Management | BHR BHRM HRM HR
+Bachelor of Procurement and Supply Chain Management | BPSCM PSCM PROC SCM
+Bachelor of Purchasing and Supplies Management | BPSM
+BSc Economics | ECON ECO BSCECO
+Bachelor of Economics and Statistics | ECOSTAT BES
+Bachelor of Economics and Finance | ECOFIN
+BA Economics | BAECON BAECO
+BSc Accounting | ACC ACCOUNTS
+BSc Finance | FIN
+Bachelor of Banking and Finance | BBF BANKING
+Bachelor of Entrepreneurship | ENT ENTRE
+Bachelor of Project Management | PM BPM
+BSc Hospitality Management | HOSP BHM HM
+Bachelor of Tourism Management | TOUR BTM TM
+Bachelor of Laws | LLB LAW
+BA Criminology and Criminal Justice | CRIM CCJ
+BA Political Science and Public Administration | POLSCI PSPA POL
+BA International Relations and Diplomacy | IR IRD
+BA Public Administration | PA BPA
+BA Sociology | SOC
+BA Psychology | PSY PSYCH
+BA Counselling Psychology | COUNS CP
+Bachelor of Social Work | BSW SW
+BA Community Development | CD BCD
+BA Development Studies | DEV DS
+BA Gender and Development Studies | GEN GDS
+BA Anthropology | ANTH
+BA History | HIST
+BA Geography | GEO GEOG
+BA Kiswahili | KIS SWA KISW
+BA English and Literature | ENG LIT
+BA Linguistics | LING
+BA French | FRE FRENCH
+BA Philosophy | PHIL
+BA Religious Studies | REL CRE IRE
+BA Music | MUS MUSIC
+BA Fine Art and Design | ART FA DESIGN
+BA Theatre Arts and Film | TA FILM THEATRE
+Bachelor of Journalism and Mass Communication | JMC JOUR BJMC
+BA Communication and Media Studies | COMM MEDIA CMS
+BA Public Relations | PR
+Bachelor of Library and Information Science | LIS BLIS
+Bachelor of Education (Arts) | BED BEDA EDA EDU EDARTS
+Bachelor of Education (Science) | BEDS EDS EDSCI
+Bachelor of Education (Early Childhood Development) | ECDE ECE ECD
+Bachelor of Education (Special Needs Education) | SNE BEDSNE
+Bachelor of Education (Technology) | BEDT EDT
+Bachelor of Education (Physical Education) | PE BEDPE
+Bachelor of Education (Guidance and Counselling) | EDGC GC
+BSc Civil Engineering | CE CIVIL
+BSc Electrical and Electronic Engineering | EEE EE ELEC
+BSc Mechanical Engineering | ME MECH
+BSc Mechatronic Engineering | MCT MECHAT
+BSc Telecommunication and Information Engineering | TIE TCE TELE TELECOM
+BSc Agricultural and Biosystems Engineering | ABE AE AGENG
+BSc Chemical Engineering | CHE CHEMENG
+BSc Mining and Mineral Processing Engineering | MINE MINING
+BSc Geomatic Engineering and Geospatial Information Systems | GEGIS GIS SURVEY
+BSc Water and Environmental Engineering | WEE WE
+BSc Biomedical Engineering | BME
+BSc Petroleum Engineering | PET PETRO
+BSc Marine Engineering | MAR MARINE
+BSc Aerospace Engineering | AERO
+Bachelor of Architecture | BARCH ARCH
+Bachelor of Quantity Surveying | QS
+Bachelor of Real Estate | REAL ESTATE BRE
+BSc Construction Management | CM CONST
+Bachelor of Urban and Regional Planning | URP PLANNING
+BSc Landscape Architecture | LA
+BSc Interior Design | ID
+BSc Fashion Design and Textiles | FASH TEXT FDT
+BSc Sports Science | SPORTS SS
+BSc Disaster Management | DM DISASTER
+Bachelor of Science (General) | BSC GEN
+Bachelor of Arts (General) | BA ARTS
+`;
+
+const KENYA_UNIVERSITIES = `
+University of Nairobi | UON UONBI
+Kenyatta University | KU
+Moi University | MU MOI
+Egerton University | EGERTON EU
+Maseno University | MASENO MSU
+Jomo Kenyatta University of Agriculture and Technology | JKUAT JKU
+Masinde Muliro University of Science and Technology | MMUST MASINDE
+Dedan Kimathi University of Technology | DEKUT DKUT
+Technical University of Kenya | TUK
+Technical University of Mombasa | TUM
+Multimedia University of Kenya | MMU
+Kisii University | KSU KISII
+Chuka University | CHUKA CU
+Karatina University | KARU
+Meru University of Science and Technology | MUST MERU
+Murang'a University of Technology | MUT MURANGA
+Kirinyaga University | KYU
+Laikipia University | LU LAIKIPIA
+Pwani University | PU PWANI
+South Eastern Kenya University | SEKU
+Machakos University | MKSU MACHAKOS
+Maasai Mara University | MMARAU MAASAI
+Jaramogi Oginga Odinga University of Science and Technology | JOOUST
+Rongo University | RONGO RU
+University of Eldoret | UOE ELDORET
+University of Kabianga | KABIANGA UOK
+Kibabii University | KIBU KIBABII
+Taita Taveta University | TTU TAITA
+Garissa University | GAU GARISSA
+Co-operative University of Kenya | CUK COOP
+Kaimosi Friends University | KAFU KAIMOSI
+Alupe University | ALUPE
+Tharaka University | THARAKA
+Tom Mboya University | TMU
+Bomet University College | BUC BOMET
+Turkana University College | TUC TURKANA
+University of Embu | UOEM EMBU
+Koitaleel Samoei University College | KSUC
+Strathmore University | STRATH STRATHMORE
+United States International University - Africa | USIU
+Daystar University | DAYSTAR
+Catholic University of Eastern Africa | CUEA
+Mount Kenya University | MKU
+KCA University | KCAU KCA
+Africa Nazarene University | ANU
+Kabarak University | KABU KABARAK
+Riara University | RIARA
+Zetech University | ZETECH
+Pan Africa Christian University | PAC PACU
+St. Paul's University | SPU
+Africa International University | AIU
+Tangaza University | TANGAZA
+Great Lakes University of Kisumu | GLUK
+Kenya Methodist University | KEMU
+Scott Christian University | SCU
+University of Eastern Africa, Baraton | UEAB BARATON
+Management University of Africa | MUA
+Aga Khan University | AKU
+Lukenya University | LUK
+KAG East University | KAG
+Gretsa University | GRETSA
+Pioneer International University | PIU
+Kiriri Women's University of Science and Technology | KWUST
+Amref International University | AMIU AMREF
+Umma University | UMMA
+Presbyterian University of East Africa | PUEA
+Kenya Highlands University | KHU
+Adventist University of Africa | AUA
+`;
+
+// Turn the text lists above into [{ name, shorts: ["CS", ...] }]
+function parsePickList(text) {
+  return text.trim().split("\n").map(function (line) {
+    const parts = line.split("|");
+    return { name: parts[0].trim(), shorts: (parts[1] || "").trim().split(/\s+/).filter(Boolean) };
+  });
+}
+
+// Small words that don't count for initials ("Bachelor of Business in Human Resource Management" -> B B H R M)
+const SMALL_WORDS = ["of", "in", "and", "the", "with", "&", "-", "for"];
+
+// Find the best matches for what was typed. Exact short form first.
+function searchPickList(list, typed) {
+  const q = typed.trim().toLowerCase();
+  const qShort = q.replace(/[^a-z0-9]/g, "");
+  if (!qShort) return [];
+  return list.map(function (item) {
+    const name = item.name.toLowerCase();
+    const words = name.replace(/[()]/g, "").split(/\s+/).filter(function (w) { return SMALL_WORDS.indexOf(w) < 0; });
+    const initials = words.map(function (w) { return w[0]; }).join("");
+    const shorts = item.shorts.map(function (s) { return s.toLowerCase(); });
+    let score = 0;
+    if (shorts.indexOf(qShort) >= 0) score = 100 - shorts.indexOf(qShort);          // exact short form ("cs")
+    else if (shorts.some(function (s) { return s.startsWith(qShort); })) score = 70; // "bhr" -> "bhrm"
+    else if (name === q) score = 65;
+    else if (initials.indexOf(qShort) >= 0 && qShort.length >= 2) score = 55;       // initials ("hrm")
+    else if (words.some(function (w) { return w.startsWith(q); })) score = 45;       // a word starts with it ("nurs")
+    else if (name.indexOf(q) >= 0) score = 35;                                       // anywhere in the name
+    return { item: item, score: score };
+  }).filter(function (r) { return r.score > 0; })
+    .sort(function (a, b) { return b.score - a.score || a.item.name.length - b.item.name.length; })
+    .slice(0, 7)
+    .map(function (r) { return r.item; });
+}
+
+// Add the pop-up list under a text box
+function attachPicker(input, list) {
+  const box = document.createElement("ul");
+  box.className = "picker";
+  box.hidden = true;
+  input.insertAdjacentElement("afterend", box);
+  input.setAttribute("autocomplete", "off");
+  let matches = [], active = -1;
+
+  function show() {
+    matches = searchPickList(list, input.value);
+    active = matches.length ? 0 : -1;
+    // don't show the list if the box already holds exactly the first match
+    if (!matches.length || (matches[0].name === input.value.trim())) { box.hidden = true; return; }
+    box.innerHTML = matches.map(function (m, i) {
+      return '<li data-i="' + i + '" class="' + (i === active ? "active" : "") + '"><span>' + escapeHTML(m.name) + "</span>" +
+        (m.shorts[0] ? '<span class="chip">' + escapeHTML(m.shorts[0]) + "</span>" : "") + "</li>";
+    }).join("");
+    box.hidden = false;
+  }
+  function choose(i) {
+    if (!matches[i]) return;
+    input.value = matches[i].name;
+    box.hidden = true;
+    input.dispatchEvent(new Event("change"));
+  }
+  input.addEventListener("input", show);
+  input.addEventListener("focus", function () { if (input.value) show(); });
+  input.addEventListener("blur", function () { setTimeout(function () { box.hidden = true; }, 150); });
+  input.addEventListener("keydown", function (event) {
+    if (box.hidden) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      active = (active + (event.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length;
+      box.querySelectorAll("li").forEach(function (li, i) { li.classList.toggle("active", i === active); });
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      choose(active);
+    } else if (event.key === "Escape") {
+      box.hidden = true;
+    }
+  });
+  // mousedown (not click) so it happens before the box loses focus
+  box.addEventListener("mousedown", function (event) {
+    const li = event.target.closest("li");
+    if (li) { event.preventDefault(); choose(Number(li.dataset.i)); }
+  });
+}
+
+function setupPickers() {
+  const courses = parsePickList(KENYA_COURSES);
+  const universities = parsePickList(KENYA_UNIVERSITIES);
+  attachPicker($("suCourse"), courses);
+  attachPicker($("pfCourse"), courses);
+  attachPicker($("suUni"), universities);
+  attachPicker($("pfUni"), universities);
+}
+
+setupPickers();

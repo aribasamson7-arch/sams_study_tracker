@@ -27,6 +27,8 @@
     17. Fingerprint login
     18. Upload a timetable (the app reads PDFs and photos)
     19. Course & university picker (type "CS", "BHR", "UON"...)
+    20. Next class countdown, morning summary, attendance, streaks & badges, exam plan
+    21. Share timetable (QR / link), add to calendar, welcome tour
    ========================================================= */
 
 
@@ -95,6 +97,7 @@ function saveData() {
   } catch (error) {
     console.log("Could not save data:", error);
   }
+  schedulePushSync();   // if phone reminders are on, send the new timetable / tasks to the reminder server
 }
 
 // "data" holds everything for the logged-in user: units, tasks, study sessions and timetable.
@@ -366,9 +369,11 @@ function finishTimer() {
 }
 
 function addSession(unitId, minutes, date) {
-  data.sessions.push({ id: makeId(), unitId: unitId, minutes: minutes, date: date });
+  // remember the time too (for the 🦉 Night owl and 🐦 Early bird badges), but only for today's sessions
+  data.sessions.push({ id: makeId(), unitId: unitId, minutes: minutes, date: date, time: date === todayString() ? nowTime() : null });
   saveData();
   renderAll();
+  checkBadges();
 }
 
 function deleteSession(id) {
@@ -891,7 +896,8 @@ function renderHome() {
     const d = daysUntil(s.date);
     if (d <= 0 && d > -7) minutes += s.minutes;
   });
-  $("tileTimer").textContent = (minutes / 60).toFixed(1) + " h studied this week";
+  const streak = studyStreak();
+  $("tileTimer").textContent = (minutes / 60).toFixed(1) + " h this week" + (streak > 0 ? " · 🔥 " + streak + "-day streak" : "");
 
   // Grades: the average
   const avg = calculateAverage();
@@ -1017,7 +1023,7 @@ function findNextClass() {
       classes = classes.filter(function (c) { return classStatus(c) !== "past"; });
     }
     if (classes.length > 0) {
-      return { when: i === 0 ? "today" : i === 1 ? "tomorrow (" + day + ")" : "on " + day, cls: classes[0] };
+      return { when: i === 0 ? "today" : i === 1 ? "tomorrow (" + day + ")" : "on " + day, cls: classes[0], daysAhead: i };
     }
   }
   return null;
@@ -1318,6 +1324,7 @@ function setupLogin() {
     if (account && hash === account.hash) {
       startSession(account.user);
       enterApp("Welcome back, " + (account.name || account.user).split(" ")[0] + "! 👋");
+      afterEnter();
     } else {
       $("loginError").textContent = account ? "Wrong password. Try again." : "No account with that username on this device. Tap \"Create an account\".";
       $("loginPass").value = "";
@@ -1369,6 +1376,7 @@ function setupLogin() {
     document.body.classList.remove("locked");
     $("app").hidden = false;
     renderAll();
+    afterEnter();
     return;
   }
 
@@ -1409,7 +1417,7 @@ function startSignup() {
   signupUnits = [];
   signupClasses = [];
   signupPreset = false;
-  ["suName", "suUser", "suPass", "suPass2", "suUni", "suCourse", "suSemester", "suElearning", "suWhatsapp"].forEach(function (id) { $(id).value = ""; });
+  ["suName", "suGender", "suUser", "suPass", "suPass2", "suUni", "suCourse", "suSemester", "suElearning", "suWhatsapp"].forEach(function (id) { $(id).value = ""; });
   $("suYear").value = "1";
   $("suPreset").classList.remove("picked");
   showSignupStep();
@@ -1436,6 +1444,7 @@ async function checkSignupStep() {
   if (signupStep === 1) {
     const user = $("suUser").value.trim();
     if (!$("suName").value.trim()) return "Please type your name.";
+    if (!$("suGender").value) return "Please choose your gender (or \"Prefer not to say\").";
     if (!/^[A-Za-z0-9_.-]{3,20}$/.test(user)) return "Username: 3 to 20 letters or numbers (you can also use _ . -), no spaces.";
     if (findAccount(user)) return "That username is already taken on this device. Try another one.";
     if ($("suPass").value.length < 6) return "Password: at least 6 characters.";
@@ -1544,6 +1553,7 @@ async function finishSignup() {
     user: user,
     hash: await hashText(user + ":" + $("suPass").value),
     name: $("suName").value.trim(),
+    gender: $("suGender").value,
     university: $("suUni").value.trim(),
     course: $("suCourse").value.trim(),
     year: $("suYear").value,
@@ -1564,6 +1574,7 @@ async function finishSignup() {
   startSession(user);
   enterApp("Welcome, " + $("suName").value.trim().split(" ")[0] + "! Your tracker is ready 🎉");
   confetti();
+  afterEnter();
 }
 
 
@@ -1601,6 +1612,7 @@ function openProfile() {
   if (!a) return;
   $("pfUser").textContent = a.user;
   $("pfName").value = a.name || "";
+  $("pfGender").value = a.gender || "other";
   $("pfUni").value = a.university || "";
   $("pfCourse").value = a.course || "";
   $("pfYear").value = a.year || "1";
@@ -1625,6 +1637,7 @@ function setupProfile() {
     }
     updateAccount(currentUser, {
       name: $("pfName").value.trim(),
+      gender: $("pfGender").value,
       university: $("pfUni").value.trim(),
       course: $("pfCourse").value.trim(),
       year: $("pfYear").value,
@@ -1636,6 +1649,7 @@ function setupProfile() {
     renderHome();
     $("profileModal").hidden = true;
     toast("Profile saved ✓");
+    schedulePushSync();   // the reminder server gets your new name / gender
   });
 
   // Delete my account: removes the login AND all of this user's data from this device
@@ -1800,6 +1814,7 @@ function setupInstall() {
 const REMIND_KEY = "studyTrackerReminders";    // "on" when reminders are turned on
 const NOTIFIED_KEY = "studyTrackerNotified";   // remembers which reminders were already sent
 
+// Messages for "Male". Further down: sisMessages ("Female") and bossMessages ("Prefer not to say").
 const broMessages = {
   // any class
   classSoon: [
@@ -1841,6 +1856,52 @@ const broMessages = {
     "Ayaya 😬 {task} for {unit} is late. Submit it ASAP before it becomes a ZERO!"
   ]
 };
+
+// Messages for "Female"
+const sisMessages = {
+  classSoon: [
+    "Sis 😂 {unit} starts at {time} in {room}. That's {mins} mins! Get up and MOVE 🏃‍♀️💨",
+    "Sis wake the fuckin' up 😤 {unit} in {mins} mins ({time}, {room}). The lecturer isn't waiting for anyone!",
+    "Mrembo, {unit} ni saa {time} pale {room} 📍 Put the phone down and go 😂",
+    "Girl ⏰ {unit} at {time} in {room}. Grab your bag, you've got {mins} mins 😂"
+  ],
+  earlyClass: [
+    "Sis I KNOW it's early 😩 but {unit} starts {time} in {room}. Wake up, {mins} mins left!!",
+    "RISE AND SHINE queen ☀️ {unit} at {time} in {room}. The blanket won't give you a degree 😂"
+  ],
+  eveningClass: [
+    "Evening class sis 🌆 {unit} at {time} in {room}. Leave the hostel NOW, no excuses 😂",
+    "Girl, the day ain't over 😂 {unit} at {time} in {room}. Pause the series and go 📺❌"
+  ],
+  catToday: ["🚨 CAT ALERT 🚨 {task} ({unit}) is TODAY sis. You've got this 💪📚"],
+  catTomorrow: ["Sis {task} ({unit}) is TOMORROW 😳 Open those notes tonight or cry tomorrow 😭", "Heads up queen 📢 {task} for {unit} is tomorrow. No Netflix tonight, deal? 😂"],
+  assignmentToday: ["Sis! {task} ({unit}) is due TODAY. Submit it before the lecturer roasts you 🔥"],
+  assignmentTomorrow: ["Sis {task} ({unit}) is due TOMORROW. Don't be the one submitting at 11:59pm 😂"],
+  overdue: ["Ayaya sis 😬 {task} ({unit}) is OVERDUE. Submit it ASAP before it becomes a ZERO!"]
+};
+
+// Messages for "Prefer not to say"
+const bossMessages = {
+  classSoon: [
+    "Hey boss ⏰ {unit} starts at {time} in {room}. {mins} mins to go, let's move 🏃💨",
+    "Champ! {unit} in {mins} mins ({time}, {room}). The lecturer isn't waiting for anyone 😤",
+    "Yo! {unit} ni saa {time} pale {room} 📍 Stop scrolling and go 😂"
+  ],
+  earlyClass: ["I KNOW it's early 😩 but {unit} starts {time} in {room}. Up you get, {mins} mins left!!"],
+  eveningClass: ["Evening class 🌆 {unit} at {time} in {room}. Time to head out, no excuses 😂"],
+  catToday: ["🚨 CAT ALERT 🚨 {task} ({unit}) is TODAY, champ. You've got this 💪"],
+  catTomorrow: ["Heads up champ 📢 {task} ({unit}) is TOMORROW. Open those notes tonight 📚"],
+  assignmentToday: ["{task} ({unit}) is due TODAY, boss. Submit it before the deadline 🔥"],
+  assignmentTomorrow: ["{task} ({unit}) is due TOMORROW. Don't leave it for 11:59pm 😂"],
+  overdue: ["😬 {task} ({unit}) is OVERDUE. Submit it ASAP before it becomes a ZERO!"]
+};
+
+// The right set of messages for the logged-in user's gender
+function myMessages() {
+  const a = currentAccount();
+  const gender = a && a.gender;
+  return gender === "male" ? broMessages : gender === "female" ? sisMessages : bossMessages;
+}
 
 // pick a random message from a list
 function pick(list) {
@@ -1904,6 +1965,7 @@ async function sendNotification(title, body) {
 // Runs every minute: is anything coming up?
 function checkReminders() {
   if (!currentUser || !remindersOn()) return;   // only for the logged-in user
+  if (pushOn()) return;                          // the reminder server sends them instead (section 22)
   const now = new Date();
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   const today = todayString();
@@ -1916,7 +1978,7 @@ function checkReminders() {
     if (alreadySent(key)) return;
     markSent(key);
     const hour = Number(c.start.split(":")[0]);
-    const list = hour < 9 ? broMessages.earlyClass : hour >= 16 ? broMessages.eveningClass : broMessages.classSoon;
+    const list = hour < 9 ? myMessages().earlyClass : hour >= 16 ? myMessages().eveningClass : myMessages().classSoon;
     sendNotification(
       "⏰ " + c.unit + " in " + minsLeft + " min · " + formatTime(c.start),
       fillIn(pick(list), { unit: c.unit, time: formatTime(c.start), room: c.room, mins: minsLeft })
@@ -1925,13 +1987,19 @@ function checkReminders() {
 
   // 2. CATs, exams and assignments (from 7am, not in the middle of the night 😂)
   if (now.getHours() < 7) return;
+
+  // 3. ☀️ Morning summary: once a day, between 7am and 11am
+  if (now.getHours() < 11 && !alreadySent("summary:" + today)) {
+    markSent("summary:" + today);
+    sendNotification(morningSummaryTitle(), morningSummary());
+  }
   data.tasks.filter(function (t) { return !t.done; }).forEach(function (t) {
     const days = daysUntil(t.due);
     const isCat = /cat|exam/i.test(t.type);
     let list, when;
-    if (days === 0)      { list = isCat ? broMessages.catToday : broMessages.assignmentToday; when = "TODAY"; }
-    else if (days === 1) { list = isCat ? broMessages.catTomorrow : broMessages.assignmentTomorrow; when = "tomorrow"; }
-    else if (days < 0)   { list = broMessages.overdue; when = "OVERDUE"; }
+    if (days === 0)      { list = isCat ? myMessages().catToday : myMessages().assignmentToday; when = "TODAY"; }
+    else if (days === 1) { list = isCat ? myMessages().catTomorrow : myMessages().assignmentTomorrow; when = "tomorrow"; }
+    else if (days < 0)   { list = myMessages().overdue; when = "OVERDUE"; }
     else return;          // more than a day away: no reminder yet
     const key = "task:" + t.id + ":" + when + ":" + today;
     if (alreadySent(key)) return;
@@ -1947,6 +2015,8 @@ function showReminderState() {
   const on = remindersOn() && "Notification" in window && Notification.permission === "granted";
   $("remindOn").hidden = on;
   $("remindStatus").hidden = !on;
+  $("remindMode").textContent = pushOn() ? " · 📲 even when the app is closed" : (pushServerUrl() ? " · only while the app is open" : "");
+  $("remindPush").hidden = !(on && pushServerUrl() && !pushOn());
 }
 
 function setupReminders() {
@@ -1962,23 +2032,39 @@ function setupReminders() {
       return;
     }
     try { localStorage.setItem(userKey(REMIND_KEY), "on"); } catch (error) {}
+    // with a reminder server: also get reminders when the app is closed
+    const closedToo = pushServerUrl() ? await turnOnPush() : false;
     showReminderState();
-    sendNotification("🔔 Reminders are ON", "Aight bro, I got you 😎 I'll shout at you 30 mins before every class, and remind you about CATs and assignments. No more excuses 😂");
+    const pal = { male: "bro", female: "sis" }[(currentAccount() || {}).gender] || "boss";
+    sendNotification("🔔 Reminders are ON", "Aight " + pal + ", I got you 😎 I'll remind you 30 mins before every class, and about CATs and assignments" +
+      (closedToo ? ", even when the app is closed. " : ". ") + "No more excuses 😂");
     checkReminders();
   });
 
   // "Send a test": shows what a class reminder looks like
-  $("remindTest").addEventListener("click", function () {
+  $("remindTest").addEventListener("click", async function () {
+    if (pushOn()) {   // ask the reminder server to send one (tests the whole chain)
+      toast("Asking the reminder server… 📡");
+      const result = await pushRequest("/test", { id: pushId() });
+      toast(result && result.ok ? "Sent from the server ✓ It should pop up in a few seconds" : "😕 The server couldn't reach your phone. Try turning reminders off and on again.");
+      return;
+    }
     const next = findNextClass();
     const c = next ? next.cls : { unit: "CCS 121", start: "08:00", room: "LAB 1, 3, 4" };
     sendNotification(
       "⏰ TEST · " + c.unit + " at " + formatTime(c.start),
-      fillIn(pick(broMessages.classSoon), { unit: c.unit, time: formatTime(c.start), room: c.room, mins: 30 })
+      fillIn(pick(myMessages().classSoon), { unit: c.unit, time: formatTime(c.start), room: c.room, mins: 30 })
     );
+  });
+
+  $("remindPush").addEventListener("click", async function () {
+    if (await turnOnPush()) toast("📲 Done! Reminders now come even when the app is closed");
+    showReminderState();
   });
 
   $("remindOff").addEventListener("click", function () {
     try { localStorage.setItem(userKey(REMIND_KEY), "off"); } catch (error) {}
+    turnOffPush();
     showReminderState();
     toast("Reminders off. Don't blame me if you miss class 😂");
   });
@@ -2328,6 +2414,7 @@ function renderAll() {
   renderDashboard();
   renderHome();
   renderNotes();
+  renderExtras();   // countdown, attendance, goals, exams (section 20)
 }
 
 // Redraw the timetable every minute so "Now" and faded classes stay correct
@@ -2448,6 +2535,7 @@ async function loginWithFingerprint() {
     setTimeout(function () {
       startSession(account.user);
       enterApp("Welcome back, " + (account.name || account.user).split(" ")[0] + "! 👆");
+      afterEnter();
     }, 500);
   } catch (error) {
     $("fingerBtn").classList.remove("scanning");
@@ -2510,6 +2598,7 @@ const TESSERACT_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tess
 const DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 let importTarget = "app";      // "app" = the Timetable page, "signup" = step 4 of sign up
 let importResult = null;       // what the reader found: { groups: { "CCS 1": [classes] }, ... }
+var importNames = {};          // full unit names that came with a shared timetable: { "CCS 121": "Introduction to Programming" }
 
 // --- Small "readers" for pieces of text ---
 
@@ -2929,6 +3018,7 @@ async function readTimetable(source, showStatus) {
 
 async function startImport(source, target) {
   importTarget = target;
+  importNames = {};
   const statusEl = target === "signup" ? $("suImportStatus") : $("ttImportStatus");
   const showStatus = function (text) { statusEl.textContent = text; };
   showStatus("Reading your timetable… ⏳");
@@ -3018,7 +3108,9 @@ function saveImport() {
   chosen.forEach(function (c) {
     if (!units.some(function (u) { return u.code.toUpperCase() === c.unit; })) {
       const known = knownNames.find(function (u) { return u.code === c.unit; });
-      units.push(known || { id: makeId(), code: c.unit, name: c.unit + " (add the full name on the Units page)", credits: 3, lecturer: "", cat: null, exam: null });
+      const sharedName = importNames[c.unit];
+      units.push(sharedName ? { id: makeId(), code: c.unit, name: sharedName, credits: 3, lecturer: "", cat: null, exam: null }
+        : known || { id: makeId(), code: c.unit, name: c.unit + " (add the full name on the Units page)", credits: 3, lecturer: "", cat: null, exam: null });
       newUnits++;
     }
   });
@@ -3367,3 +3459,808 @@ function setupPickers() {
 }
 
 setupPickers();
+
+
+/* ---------------------------------------------------------
+   20. MORE HELPERS FOR YOUR DAY
+   (1) next class countdown   (2) morning summary
+   (5) attendance             (7) streaks, goals & badges
+   (9) exam countdown + revision plan
+   Note: this part uses "function" and "var" (not const/let)
+   because renderAll() already calls it before the browser
+   has read this far down the file.
+   --------------------------------------------------------- */
+
+// Older accounts don't have these yet: add them
+function ensureExtras() {
+  if (!data.attendance) data.attendance = {};   // "classId|2026-11-30" -> { unit, s: "yes" / "no" }
+  if (!data.badges) data.badges = {};           // "streak3" -> date earned
+  if (!data.goalHours) data.goalHours = 10;     // weekly study goal (hours)
+}
+
+function renderExtras() {
+  if (!currentUser) return;
+  ensureExtras();
+  renderNextCard();
+  renderAttendCard();
+  renderAttendanceSummary();
+  renderGoals();
+  renderExams();
+}
+
+// "2026-11-30" for n days ago (n = 0 is today)
+function dateDaysAgo(n) {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+function dayNameOf(dateString) {
+  return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(dateString + "T00:00:00").getDay()];
+}
+function shortDate(dateString) {
+  return new Date(dateString + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+}
+
+// 95 -> "1h 35m", 20 -> "20 min", 3000 -> "2 days"
+function prettyDuration(minutes) {
+  if (minutes < 60) return minutes + " min";
+  if (minutes < 24 * 60) return Math.floor(minutes / 60) + "h " + (minutes % 60 ? (minutes % 60) + "m" : "");
+  const days = Math.round(minutes / (24 * 60));
+  return days + " day" + (days === 1 ? "" : "s");
+}
+
+// ---------- (1) NEXT CLASS COUNTDOWN ----------
+function renderNextCard() {
+  const now = new Date();
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const card = $("nextCard");
+  const current = classesOn(todayName()).find(function (c) { return classStatus(c) === "now"; });
+  let icon = "⏰", label = "", title = "", sub = "", count = "", state = "";
+
+  if (current) {
+    icon = "🟢"; state = "now";
+    label = "Happening now";
+    title = current.unit + (unitName(current.unit) ? " · " + unitName(current.unit) : "");
+    sub = current.room + " · until " + formatTime(current.end);
+    count = "ends in " + prettyDuration(minutesOfDay(current.end) - nowMinutes);
+  } else {
+    const next = findNextClass();
+    if (!next) {
+      icon = "🗓️"; label = "No classes yet";
+      title = "Add your timetable";
+      sub = "Tap here, then upload it or add classes";
+    } else {
+      const c = next.cls;
+      const minutesAway = next.daysAhead * 24 * 60 + minutesOfDay(c.start) - nowMinutes;
+      label = next.when === "today" ? "Next class today" : "Next class " + next.when;
+      title = c.unit + (unitName(c.unit) ? " · " + unitName(c.unit) : "");
+      sub = formatTime(c.start) + " – " + formatTime(c.end) + " · " + c.room;
+      count = "in " + prettyDuration(minutesAway);
+      if (minutesAway <= 30) { state = "soon"; icon = "🏃"; label = "Time to go!"; }
+    }
+  }
+  $("nextIcon").textContent = icon;
+  $("nextLabel").textContent = label;
+  $("nextTitle").textContent = title;
+  $("nextSub").textContent = sub;
+  $("nextCount").textContent = count;
+  card.classList.toggle("now", state === "now");
+  card.classList.toggle("soon", state === "soon");
+
+  // the next exam / CAT under the card
+  const exam = upcomingExams()[0];
+  $("nextExam").hidden = !exam;
+  if (exam) {
+    const d = daysUntil(exam.due);
+    $("nextExam").textContent = "🎯 Next " + exam.type + ": " + exam.title + " (" + unitCode(exam.unitId) + ") " +
+      (d === 0 ? "is TODAY 💪" : d === 1 ? "is tomorrow" : "in " + d + " days");
+  }
+}
+
+// ---------- (2) MORNING SUMMARY ----------
+function morningSummaryTitle() {
+  const a = currentAccount();
+  return "☀️ Good morning" + (a && a.name ? ", " + a.name.split(" ")[0] : "") + "!";
+}
+function morningSummary() {
+  const parts = [];
+  const classes = classesOn(todayName());
+  if (classes.length === 0) parts.push("No classes today 🎉 Good day to revise.");
+  else parts.push("Today: " + classes.length + " class" + (classes.length === 1 ? "" : "es") + ". First: " +
+    classes[0].unit + " at " + formatTime(classes[0].start) + " (" + classes[0].room + ").");
+  const pending = data.tasks.filter(function (t) { return !t.done; });
+  const dueToday = pending.filter(function (t) { return daysUntil(t.due) === 0; });
+  const dueTomorrow = pending.filter(function (t) { return daysUntil(t.due) === 1; });
+  if (dueToday.length) parts.push("Due TODAY: " + dueToday.map(function (t) { return t.title; }).join(", ") + ".");
+  if (dueTomorrow.length) parts.push("Tomorrow: " + dueTomorrow.map(function (t) { return t.title; }).join(", ") + ".");
+  const exam = upcomingExams().find(function (t) { return daysUntil(t.due) > 1 && daysUntil(t.due) <= 7; });
+  if (exam) parts.push(exam.type + " in " + daysUntil(exam.due) + " days: " + exam.title + ".");
+  const streak = studyStreak();
+  if (streak > 1) parts.push("🔥 " + streak + "-day study streak, keep it going!");
+  return parts.join(" ");
+}
+
+// ---------- (5) ATTENDANCE ----------
+function attendanceKey(c, date) { return c.id + "|" + date; }
+
+// Classes that ended in the last 3 days and are not marked yet (only since the account was made)
+function unmarkedClasses() {
+  const account = currentAccount();
+  const since = account && account.created ? account.created.slice(0, 10) : "2000-01-01";
+  const list = [];
+  for (let n = 0; n < 3; n++) {
+    const date = dateDaysAgo(n);
+    if (date < since) continue;
+    classesOn(dayNameOf(date)).forEach(function (c) {
+      if (n === 0 && classStatus(c) !== "past") return;          // today: only classes that have ended
+      if (data.attendance[attendanceKey(c, date)]) return;        // already marked
+      list.push({ c: c, date: date, n: n });
+    });
+  }
+  return list.slice(0, 6);
+}
+
+function renderAttendCard() {
+  const list = unmarkedClasses();
+  $("attendCard").hidden = list.length === 0;
+  $("attendList").innerHTML = list.map(function (x) {
+    const when = x.n === 0 ? "today" : x.n === 1 ? "yesterday" : shortDate(x.date);
+    return '<li><div class="grow"><strong>' + escapeHTML(x.c.unit) + '</strong> <span class="meta">' + when + ", " + formatTime(x.c.start) + " · " + escapeHTML(x.c.room) + "</span></div>" +
+      '<button type="button" class="attend-btn yes" data-attend="yes" data-id="' + x.c.id + '" data-date="' + x.date + '" data-unit="' + escapeHTML(x.c.unit) + '">✅</button>' +
+      '<button type="button" class="attend-btn no" data-attend="no" data-id="' + x.c.id + '" data-date="' + x.date + '" data-unit="' + escapeHTML(x.c.unit) + '">❌</button></li>';
+  }).join("");
+}
+
+// Attended / marked, per unit
+function attendanceStats() {
+  const stats = {};
+  Object.keys(data.attendance).forEach(function (key) {
+    const r = data.attendance[key];
+    if (!stats[r.unit]) stats[r.unit] = { yes: 0, total: 0 };
+    stats[r.unit].total++;
+    if (r.s === "yes") stats[r.unit].yes++;
+  });
+  return stats;
+}
+
+function renderAttendanceSummary() {
+  const stats = attendanceStats();
+  const units = Object.keys(stats).sort();
+  if (units.length === 0) {
+    $("attendanceSummary").innerHTML = '<p class="hint">Nothing marked yet. After a class ends, tap ✅ or ❌ on the Home page.</p>';
+    return;
+  }
+  $("attendanceSummary").innerHTML = units.map(function (u) {
+    const s = stats[u];
+    const pct = Math.round(s.yes / s.total * 100);
+    const level = pct < 75 ? "low" : pct < 85 ? "mid" : "good";
+    return '<div class="bar-row"><div class="bar-label"><span><strong>' + escapeHTML(u) + "</strong> " + s.yes + "/" + s.total + " classes</span>" +
+      '<span class="att-' + level + '">' + pct + "%" + (pct < 75 ? " ⚠️" : "") + "</span></div>" +
+      '<div class="bar-track"><div class="bar-fill att-fill-' + level + '" style="width:' + pct + '%"></div></div></div>';
+  }).join("");
+}
+
+function markAttendance(button) {
+  const key = button.dataset.id + "|" + button.dataset.date;
+  data.attendance[key] = { unit: button.dataset.unit, s: button.dataset.attend };
+  saveData();
+  renderExtras();
+  toast(button.dataset.attend === "yes" ? "Marked as attended ✅" : "Marked as missed. Get the notes from a classmate 📒");
+  checkBadges();
+}
+
+// ---------- (7) STREAKS, WEEKLY GOAL & BADGES ----------
+// Days in a row with at least one study session (today, or up to yesterday if you haven't studied yet today)
+function studyStreak() {
+  if (!data || !data.sessions) return 0;
+  const days = {};
+  data.sessions.forEach(function (s) { days[s.date] = true; });
+  let n = days[dateDaysAgo(0)] ? 0 : 1;
+  let streak = 0;
+  while (days[dateDaysAgo(n)]) { streak++; n++; }
+  return streak;
+}
+// The longest streak ever (for badges)
+function bestStreak() {
+  const dates = Object.keys(data.sessions.reduce(function (o, s) { o[s.date] = true; return o; }, {})).sort();
+  let best = 0, run = 0, prev = null;
+  dates.forEach(function (d) {
+    run = prev && (new Date(d + "T00:00:00") - new Date(prev + "T00:00:00")) === 86400000 ? run + 1 : 1;
+    best = Math.max(best, run);
+    prev = d;
+  });
+  return best;
+}
+// Minutes studied this week (Monday to Sunday)
+function weekMinutes() {
+  const today = new Date();
+  const sinceMonday = (today.getDay() + 6) % 7;
+  const monday = dateDaysAgo(sinceMonday);
+  return data.sessions.filter(function (s) { return s.date >= monday && s.date <= todayString(); })
+    .reduce(function (sum, s) { return sum + s.minutes; }, 0);
+}
+
+// The badges. "test" says if you have earned it.
+function badgeList() {
+  const totalMinutes = data.sessions.reduce(function (sum, s) { return sum + s.minutes; }, 0);
+  const attended = Object.keys(data.attendance || {}).filter(function (k) { return data.attendance[k].s === "yes"; }).length;
+  const best = bestStreak();
+  return [
+    { id: "first", icon: "🌱", name: "First step", how: "Save your first study session", test: data.sessions.length > 0 },
+    { id: "streak3", icon: "🔥", name: "On fire", how: "Study 3 days in a row", test: best >= 3 },
+    { id: "streak7", icon: "⚡", name: "Unstoppable", how: "Study 7 days in a row", test: best >= 7 },
+    { id: "streak30", icon: "👑", name: "Legend", how: "Study 30 days in a row", test: best >= 30 },
+    { id: "goal", icon: "🏆", name: "Goal smasher", how: "Reach your weekly goal", test: weekMinutes() >= data.goalHours * 60 || !!data.badges.goal },
+    { id: "hours10", icon: "📚", name: "Bookworm", how: "Study 10 hours in total", test: totalMinutes >= 600 },
+    { id: "hours50", icon: "🎓", name: "Scholar", how: "Study 50 hours in total", test: totalMinutes >= 3000 },
+    { id: "owl", icon: "🦉", name: "Night owl", how: "Study after 10pm", test: data.sessions.some(function (s) { return s.time && s.time >= "22:00"; }) },
+    { id: "early", icon: "🐦", name: "Early bird", how: "Study before 7am", test: data.sessions.some(function (s) { return s.time && s.time < "07:00"; }) },
+    { id: "attend10", icon: "✅", name: "Always there", how: "Attend 10 classes", test: attended >= 10 },
+    { id: "planner", icon: "🧠", name: "Planner", how: "Make a revision plan", test: !!data.revisionPlan }
+  ];
+}
+
+// Give any newly earned badges (with confetti!)
+function checkBadges() {
+  if (!currentUser) return;
+  ensureExtras();
+  let fresh = null;
+  badgeList().forEach(function (b) {
+    if (b.test && !data.badges[b.id]) { data.badges[b.id] = todayString(); fresh = b; }
+  });
+  if (fresh) {
+    saveData();
+    renderGoals();
+    confetti();
+    setTimeout(function () { toast("🏅 New badge: " + fresh.icon + " " + fresh.name + "!"); }, 400);
+  }
+}
+
+function renderGoals() {
+  const streak = studyStreak();
+  const minutes = weekMinutes();
+  const goal = data.goalHours * 60;
+  $("streakNum").textContent = streak;
+  $("streakBox").classList.toggle("cold", streak === 0);
+  $("goalHours").value = String(data.goalHours);
+  $("goalFill").style.width = Math.min(100, minutes / goal * 100) + "%";
+  $("goalText").textContent = minutes >= goal
+    ? "🏆 Goal reached: " + (minutes / 60).toFixed(1) + " h this week. Legend!"
+    : (minutes / 60).toFixed(1) + " of " + data.goalHours + " hours this week · " + ((goal - minutes) / 60).toFixed(1) + " h to go";
+  $("badgeList").innerHTML = badgeList().map(function (b) {
+    const got = !!data.badges[b.id];
+    return '<div class="badge-item' + (got ? " got" : "") + '" title="' + escapeHTML(b.how) + '">' +
+      '<span class="badge-icon">' + (got ? b.icon : "🔒") + "</span>" +
+      '<span class="badge-name">' + b.name + "</span>" +
+      '<span class="badge-how">' + (got ? "Earned " + shortDate(data.badges[b.id]) : b.how) + "</span></div>";
+  }).join("");
+}
+
+// ---------- (9) EXAM COUNTDOWN + REVISION PLAN ----------
+function upcomingExams() {
+  if (!data || !data.tasks) return [];
+  return data.tasks.filter(function (t) { return !t.done && /exam|cat/i.test(t.type) && daysUntil(t.due) >= 0; })
+    .sort(function (a, b) { return a.due.localeCompare(b.due); });
+}
+function examLabel(t) {
+  return t.unitId ? unitCode(t.unitId) : t.title;
+}
+
+function renderExams() {
+  const exams = upcomingExams();
+  $("examList").innerHTML = exams.length === 0
+    ? '<li class="empty">No exams or CATs coming up 😎</li>'
+    : exams.map(function (t) {
+        const d = daysUntil(t.due);
+        const level = d <= 3 ? "close" : d <= 10 ? "near" : "";
+        return '<li class="exam-item ' + level + '"><span class="exam-days"><strong>' + d + "</strong>" + (d === 1 ? "day" : "days") + "</span>" +
+          '<span class="grow"><strong>' + escapeHTML(t.title) + '</strong><span class="meta">' + escapeHTML(unitCode(t.unitId)) + " · " + t.type + " · " + shortDate(t.due) + "</span></span></li>";
+      }).join("");
+  $("planMake").disabled = exams.length === 0;
+  renderPlan();
+}
+
+// Make the plan: every day until the exams, revise the units whose exams are closest
+// (and spread the sessions, so one unit doesn't take every slot)
+function makeRevisionPlan() {
+  const exams = upcomingExams().filter(function (t) { return daysUntil(t.due) <= 30; });
+  if (exams.length === 0) { toast("Add an exam or CAT in the next 30 days first"); return; }
+  const perDay = Number($("planPerDay").value);
+  const lastDay = Math.max.apply(null, exams.map(function (t) { return daysUntil(t.due); }));
+  const given = {};
+  const days = [];
+  for (let n = 0; n < lastDay; n++) {
+    const date = dateDaysAgo(-n);
+    // which exams are still ahead on this day, and how urgent are they?
+    const options = exams.filter(function (t) { return daysUntil(t.due) > n; }).map(function (t) {
+      const left = daysUntil(t.due) - n;
+      const key = examLabel(t);
+      return { key: key, title: t.title, type: t.type, score: (left === 1 ? 100 : 10 / left) / (1 + (given[key] || 0) * 0.35) };
+    });
+    // one entry per unit, best score first
+    const seen = {};
+    const picks = options.sort(function (a, b) { return b.score - a.score; })
+      .filter(function (o) { if (seen[o.key]) return false; seen[o.key] = true; return true; })
+      .slice(0, perDay);
+    picks.forEach(function (o) { given[o.key] = (given[o.key] || 0) + 1; });
+    if (picks.length) days.push({ date: date, items: picks.map(function (o) { return { unit: o.key, what: o.type + ": " + o.title, done: false }; }) });
+  }
+  data.revisionPlan = { made: todayString(), days: days };
+  saveData();
+  renderPlan();
+  checkBadges();
+  toast("🧠 Revision plan ready: " + days.length + " days");
+}
+
+function renderPlan() {
+  const plan = data.revisionPlan;
+  if (!plan) { $("planBox").innerHTML = ""; return; }
+  const days = plan.days.filter(function (d) { return d.date >= todayString(); });
+  if (days.length === 0) { $("planBox").innerHTML = '<p class="hint">Your revision plan is finished. Good luck! 🍀</p>'; return; }
+  $("planBox").innerHTML = '<p class="hint">Made on ' + shortDate(plan.made) + ". Tick each session when you finish it.</p>" +
+    days.map(function (d) {
+      const isToday = d.date === todayString();
+      return '<div class="plan-day' + (isToday ? " today" : "") + '"><div class="plan-date">' + (isToday ? "Today" : shortDate(d.date)) + "</div>" +
+        d.items.map(function (it, i) {
+          return '<label class="plan-item' + (it.done ? " done" : "") + '"><input type="checkbox" data-plan="' + d.date + "|" + i + '"' + (it.done ? " checked" : "") + "> " +
+            "<strong>" + escapeHTML(it.unit) + '</strong> <span class="meta">' + escapeHTML(it.what) + "</span></label>";
+        }).join("") + "</div>";
+    }).join("");
+}
+
+function setupExtras() {
+  $("attendList").addEventListener("click", function (event) {
+    const button = event.target.closest("[data-attend]");
+    if (button) markAttendance(button);
+  });
+  $("goalHours").addEventListener("change", function () {
+    data.goalHours = Number(this.value);
+    saveData();
+    renderGoals();
+    checkBadges();
+  });
+  $("planMake").addEventListener("click", function () {
+    if (data.revisionPlan && !confirm("Replace your current revision plan with a new one?")) return;
+    makeRevisionPlan();
+  });
+  $("planBox").addEventListener("change", function (event) {
+    const box = event.target.closest("[data-plan]");
+    if (!box) return;
+    const parts = box.dataset.plan.split("|");
+    const day = data.revisionPlan.days.find(function (d) { return d.date === parts[0]; });
+    day.items[Number(parts[1])].done = box.checked;
+    saveData();
+    renderPlan();
+    if (box.checked) toast("Session done ✓ Nice work!");
+  });
+  // keep the countdown fresh
+  setInterval(function () { if (currentUser) { renderNextCard(); renderAttendCard(); } }, 30 * 1000);
+}
+
+setupExtras();
+
+
+/* ---------------------------------------------------------
+   21. SHARE, CALENDAR & WELCOME TOUR
+   (10) Share your timetable as a QR code or link. Everything
+        is packed INTO the link itself, so no server is needed.
+   (11) Add your classes to your phone's calendar.
+   (14) A short tour for new users.
+   --------------------------------------------------------- */
+var QR_URL = "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js";
+var SHARE_KEY = "studyTrackerSharedTimetable";   // a timetable someone sent you, waiting to be added
+var shareLink = "";
+
+// --- Packing the timetable into a short piece of text (and back) ---
+function toBase64Url(bytes) {
+  let text = "";
+  bytes.forEach(function (b) { text += String.fromCharCode(b); });
+  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function fromBase64Url(text) {
+  const b64 = text.replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(b64 + "===".slice((b64.length + 3) % 4)), function (c) { return c.charCodeAt(0); });
+}
+// squeeze with the browser's built-in compressor (makes the QR code much simpler)
+async function squeeze(bytes, direction) {
+  const stream = new Blob([bytes]).stream().pipeThrough(direction === "in" ? new CompressionStream("deflate-raw") : new DecompressionStream("deflate-raw"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function packTimetable() {
+  const a = currentAccount();
+  const used = {};
+  data.timetable.forEach(function (c) { used[c.unit] = true; });
+  const payload = {
+    v: 1,
+    n: a ? (a.name || a.user).split(" ")[0] : "",
+    u: data.units.filter(function (u) { return used[u.code]; }).map(function (u) { return [u.code, u.name]; }),
+    t: data.timetable.map(function (c) { return [DAY_ORDER.indexOf(c.day), c.unit, c.room, c.start.replace(":", ""), c.end.replace(":", "")]; })
+  };
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  if (window.CompressionStream) return "z" + toBase64Url(await squeeze(bytes, "in"));
+  return "j" + toBase64Url(bytes);
+}
+
+async function unpackTimetable(text) {
+  let bytes = fromBase64Url(text.slice(1));
+  if (text[0] === "z") bytes = await squeeze(bytes, "out");
+  const p = JSON.parse(new TextDecoder().decode(bytes));
+  const t = function (x) { return x.slice(0, 2) + ":" + x.slice(2); };
+  return {
+    from: p.n || "a classmate",
+    units: p.u || [],
+    classes: (p.t || []).map(function (c) { return { day: DAY_ORDER[c[0]], unit: c[1], room: c[2], start: t(c[3]), end: t(c[4]) }; })
+  };
+}
+
+function loadQrLibrary() {
+  if (window.qrcode) return Promise.resolve(window.qrcode);
+  return new Promise(function (resolve, reject) {
+    const script = document.createElement("script");
+    script.src = QR_URL;
+    script.onload = function () { resolve(window.qrcode); };
+    script.onerror = function () { reject(new Error("no internet")); };
+    document.head.appendChild(script);
+  });
+}
+
+async function openShare() {
+  if (data.timetable.length === 0) { toast("Add some classes first 🙂"); return; }
+  $("shareModal").hidden = false;
+  $("qrBox").innerHTML = '<p class="hint">Making your QR code…</p>';
+  shareLink = location.origin + location.pathname + "#share=" + await packTimetable();
+  $("shareInfo").textContent = data.timetable.length + " classes · " + Object.keys(data.timetable.reduce(function (o, c) { o[c.unit] = 1; return o; }, {})).length + " units";
+  $("shareWhatsapp").href = "https://wa.me/?text=" + encodeURIComponent("Here's my class timetable 📚 Open it to add it to your Study Tracker: " + shareLink);
+  $("shareNative").hidden = !navigator.share;
+  try {
+    const qrcode = await loadQrLibrary();
+    const qr = qrcode(0, "L");     // 0 = pick the size automatically, "L" = fits the most data
+    qr.addData(shareLink);
+    qr.make();
+    $("qrBox").innerHTML = '<img alt="QR code with your timetable" src="' + qr.createDataURL(6, 2) + '">';
+  } catch (error) {
+    $("qrBox").innerHTML = '<p class="hint">Couldn\'t make the QR code (no internet?). You can still copy the link below.</p>';
+  }
+}
+
+// Someone opened a shared link: remember it, and add it once they are logged in
+async function catchSharedLink() {
+  const m = location.hash.match(/^#share=(.+)$/);
+  if (!m) return;
+  history.replaceState(null, "", location.pathname);   // remove it from the address bar
+  try {
+    const shared = await unpackTimetable(m[1]);
+    sessionStorage.setItem(SHARE_KEY, JSON.stringify(shared));
+    if (!currentUser) {
+      $("loginNote").textContent = "📲 " + shared.from + " shared a timetable with you. Log in or create an account to add it.";
+      if (!$("signupBox").hidden) toast("📲 " + shared.from + " shared a timetable. Create your account to add it!");
+    } else {
+      offerSharedTimetable();
+    }
+  } catch (error) {
+    console.log("Shared link:", error);
+    toast("That share link looks broken 😕");
+  }
+}
+
+// Show the shared classes in the "check your classes" window (all ticked)
+function offerSharedTimetable() {
+  let shared = null;
+  try { shared = JSON.parse(sessionStorage.getItem(SHARE_KEY)); } catch (error) {}
+  if (!shared) return;
+  sessionStorage.removeItem(SHARE_KEY);
+  // add the sharer's units first, with their full names (only the ones you don't have)
+  importNames = {};
+  shared.units.forEach(function (u) { importNames[u[0]] = u[1]; });
+  importTarget = "app";
+  const groups = {};
+  groups["From " + shared.from] = shared.classes.map(function (c) {
+    const known = data.units.some(function (u) { return u.code === c.unit; });
+    return { day: c.day, unit: c.unit, room: c.room, start: c.start, end: c.end, known: known, raw: "shared" };
+  });
+  importResult = groups;
+  openImportReview();
+  // everything is ticked for a shared timetable
+  document.querySelectorAll(".import-tick").forEach(function (box) { box.checked = true; });
+  updateImportCount();
+  $("importReplace").checked = data.timetable.length === 0;
+}
+
+// --- (11) CALENDAR ---
+// The next date (from today) that falls on a weekday, e.g. the next Wednesday -> "20261202"
+function nextDateFor(day) {
+  const d = new Date();
+  while (DAY_ORDER[(d.getDay() + 6) % 7] !== day) d.setDate(d.getDate() + 1);
+  return d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
+}
+
+function calendarFile(weeks) {
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Study Tracker//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "X-WR-CALNAME:My classes"];
+  const clean = function (text) { return String(text).replace(/[\;,]/g, function (c) { return "\\" + c; }).replace(/\n/g, " "); };
+  data.timetable.forEach(function (c) {
+    const date = nextDateFor(c.day);
+    lines.push("BEGIN:VEVENT", "UID:" + c.id + "@study-tracker", "DTSTAMP:" + stamp,
+      "DTSTART:" + date + "T" + c.start.replace(":", "") + "00",
+      "DTEND:" + date + "T" + c.end.replace(":", "") + "00",
+      "RRULE:FREQ=WEEKLY;COUNT=" + weeks,
+      "SUMMARY:" + clean(c.unit + (unitName(c.unit) ? " " + unitName(c.unit) : "")),
+      "LOCATION:" + clean(c.room),
+      "BEGIN:VALARM", "TRIGGER:-PT30M", "ACTION:DISPLAY", "DESCRIPTION:" + clean(c.unit + " in 30 minutes"), "END:VALARM",
+      "END:VEVENT");
+  });
+  // exams and CATs as all-day events
+  upcomingExams().forEach(function (t) {
+    const date = t.due.replace(/-/g, "");
+    lines.push("BEGIN:VEVENT", "UID:" + t.id + "@study-tracker", "DTSTAMP:" + stamp,
+      "DTSTART;VALUE=DATE:" + date, "SUMMARY:" + clean("📝 " + t.type + ": " + t.title + " (" + unitCode(t.unitId) + ")"),
+      "BEGIN:VALARM", "TRIGGER:-P1D", "ACTION:DISPLAY", "DESCRIPTION:" + clean(t.title + " tomorrow"), "END:VALARM",
+      "END:VEVENT");
+  });
+  lines.push("END:VCALENDAR");
+  return lines.join("\r\n");
+}
+
+function googleLink(c, weeks) {
+  const date = nextDateFor(c.day);
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Africa/Nairobi";
+  return "https://calendar.google.com/calendar/render?action=TEMPLATE" +
+    "&text=" + encodeURIComponent(c.unit + (unitName(c.unit) ? " " + unitName(c.unit) : "")) +
+    "&dates=" + date + "T" + c.start.replace(":", "") + "00/" + date + "T" + c.end.replace(":", "") + "00" +
+    "&ctz=" + encodeURIComponent(zone) +
+    "&location=" + encodeURIComponent(c.room) +
+    "&recur=" + encodeURIComponent("RRULE:FREQ=WEEKLY;COUNT=" + weeks);
+}
+
+function renderCalendarList() {
+  const weeks = Number($("calWeeks").value);
+  const sorted = data.timetable.slice().sort(function (a, b) { return DAY_ORDER.indexOf(a.day) - DAY_ORDER.indexOf(b.day) || a.start.localeCompare(b.start); });
+  $("calList").innerHTML = sorted.length === 0 ? '<li class="empty">No classes yet</li>' : sorted.map(function (c) {
+    return '<li><div class="grow"><strong>' + escapeHTML(c.unit) + '</strong> <span class="meta">' + c.day.slice(0, 3) + " " + formatTime(c.start) + " – " + formatTime(c.end) + "</span></div>" +
+      '<a class="btn small ghost" target="_blank" rel="noopener" href="' + googleLink(c, weeks) + '">➕ Google</a></li>';
+  }).join("");
+}
+
+function openCalendar() {
+  if (data.timetable.length === 0) { toast("Add some classes first 🙂"); return; }
+  renderCalendarList();
+  $("calendarModal").hidden = false;
+}
+
+function downloadCalendar() {
+  const file = new Blob([calendarFile(Number($("calWeeks").value))], { type: "text/calendar" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = "my-classes.ics";
+  link.click();
+  toast("Calendar file downloaded 📅 Open it to add your classes");
+}
+
+// --- (14) WELCOME TOUR ---
+var tourSteps = [];
+var tourIndex = 0;
+
+function buildTour() {
+  const phone = window.innerWidth <= 760;
+  const remind = $("remindOn").hidden ? "#remindStatus" : "#remindOn";
+  return [
+    { target: "#nextCard", title: "⏰ Your next class", text: "This counts down to your next class. It turns orange when it's time to leave, and green while the class is on." },
+    { target: ".tiles", title: "🧭 Everything is here", text: "Tap a tile to open a page: units, timetable, tasks, notes, timer, grades and more." },
+    { target: remind, title: "🔔 Never miss a class", text: "Turn on reminders to get a message 30 minutes before every class, plus a morning summary." },
+    { target: ".nav", title: phone ? "📱 The menu bar" : "📋 The menu", text: "Jump between the main pages from here at any time." },
+    { target: "#profileBtn", title: "⚙️ Your profile", text: "Change your name, course and links, or watch this tour again." },
+    { target: null, title: "🎉 You're all set!", text: "Tip: on the Timetable page you can upload your timetable (PDF or photo) and share it with classmates by QR code." }
+  ];
+}
+
+function startTour() {
+  goTo("home");
+  tourSteps = buildTour();
+  tourIndex = 0;
+  $("tour").hidden = false;
+  showTourStep();
+}
+
+function showTourStep() {
+  const step = tourSteps[tourIndex];
+  const target = step.target ? document.querySelector(step.target) : null;
+  $("tourStep").textContent = (tourIndex + 1) + " of " + tourSteps.length;
+  $("tourTitle").textContent = step.title;
+  $("tourText").textContent = step.text;
+  $("tourNext").textContent = tourIndex === tourSteps.length - 1 ? "Let's go 🚀" : "Next →";
+  const spot = $("tourSpot"), tip = $("tourTip");
+  if (!target || target.offsetParent === null && getComputedStyle(target).position !== "fixed") {
+    // no target: spotlight nothing, tip in the middle
+    spot.style.cssText = "left:50%;top:50%;width:0;height:0;";
+    tip.style.left = Math.max(12, (window.innerWidth - tip.offsetWidth) / 2) + "px";
+    tip.style.top = Math.max(12, (window.innerHeight - tip.offsetHeight) / 2) + "px";
+    return;
+  }
+  if (getComputedStyle(target).position !== "fixed") target.scrollIntoView({ block: "center" });
+  setTimeout(function () {
+    const r = target.getBoundingClientRect();
+    const pad = 6;
+    spot.style.cssText = "left:" + (r.left - pad) + "px;top:" + (r.top - pad) + "px;width:" + (r.width + pad * 2) + "px;height:" + (r.height + pad * 2) + "px;";
+    const tipH = tip.offsetHeight, tipW = tip.offsetWidth;
+    let top = r.bottom + pad + 12;
+    if (top + tipH > window.innerHeight - 12) top = r.top - pad - 12 - tipH;   // no room below: put it above
+    if (top < 12) top = Math.max(12, (window.innerHeight - tipH) / 2);
+    tip.style.top = top + "px";
+    tip.style.left = Math.min(window.innerWidth - tipW - 12, Math.max(12, r.left + r.width / 2 - tipW / 2)) + "px";
+  }, 250);
+}
+
+function endTour() {
+  $("tour").hidden = true;
+  if (currentUser) { data.tourDone = true; saveData(); }
+}
+
+// Runs after you log in or sign up
+function afterEnter() {
+  setTimeout(function () {
+    if (sessionStorage.getItem(SHARE_KEY)) offerSharedTimetable();
+    else if (!data.tourDone) startTour();
+  }, 700);
+}
+
+function setupShareAndTour() {
+  $("shareBtn").addEventListener("click", openShare);
+  $("shareClose").addEventListener("click", function () { $("shareModal").hidden = true; });
+  $("shareCopy").addEventListener("click", async function () {
+    try { await navigator.clipboard.writeText(shareLink); toast("Link copied 📋 Paste it in a chat"); }
+    catch (error) { prompt("Copy this link:", shareLink); }
+  });
+  $("shareNative").addEventListener("click", function () {
+    navigator.share({ title: "My timetable", text: "Here's my class timetable 📚", url: shareLink }).catch(function () {});
+  });
+  $("calendarBtn").addEventListener("click", openCalendar);
+  $("calendarClose").addEventListener("click", function () { $("calendarModal").hidden = true; });
+  $("calWeeks").addEventListener("change", renderCalendarList);
+  $("calDownload").addEventListener("click", downloadCalendar);
+  [$("shareModal"), $("calendarModal")].forEach(function (modal) {
+    modal.addEventListener("click", function (event) { if (event.target === modal) modal.hidden = true; });
+  });
+
+  $("tourNext").addEventListener("click", function () {
+    if (tourIndex < tourSteps.length - 1) { tourIndex++; showTourStep(); } else endTour();
+  });
+  $("tourSkip").addEventListener("click", endTour);
+  window.addEventListener("resize", function () { if (!$("tour").hidden) showTourStep(); });
+  $("pfTour").addEventListener("click", function () { $("profileModal").hidden = true; startTour(); });
+
+  catchSharedLink();
+}
+
+setupShareAndTour();
+
+
+/* ---------------------------------------------------------
+   22. REMINDERS WHEN THE APP IS CLOSED (free "push" notifications)
+   Your phone gives the app a private "push address". We send it,
+   with your timetable and tasks, to the reminder server
+   (reminder-server/worker.js on Cloudflare, free). Every 5
+   minutes the server checks the time and sends a notification
+   to your phone, even when the app is closed.
+   The server address is set in js/config.js.
+   What the server gets: first name, gender, time zone, timetable
+   and upcoming tasks. NOT your password, marks or notes.
+   --------------------------------------------------------- */
+var PUSH_KEY = "studyTrackerPush";       // + ":username" -> "on" when push is set up for this user
+var PUSH_ID_KEY = "studyTrackerPushId";  // + ":username" -> random id for this user on this phone
+var pushSyncTimer = null;
+
+function pushServerUrl() {
+  const url = String(window.PUSH_SERVER_URL || "").trim().replace(/\/+$/, "");
+  return /^https:\/\//.test(url) ? url : "";
+}
+function pushSupported() {
+  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+}
+function pushOn() {
+  if (!currentUser || !pushServerUrl()) return false;
+  try { return localStorage.getItem(PUSH_KEY + ":" + currentUser) === "on"; } catch (error) { return false; }
+}
+// a random id (32 letters/numbers) for this user on this phone
+function pushId() {
+  const key = PUSH_ID_KEY + ":" + currentUser;
+  let id = null;
+  try { id = localStorage.getItem(key); } catch (error) {}
+  if (!id) {
+    id = Array.from(crypto.getRandomValues(new Uint8Array(16))).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
+    try { localStorage.setItem(key, id); } catch (error) {}
+  }
+  return id;
+}
+
+// Talk to the reminder server. Returns the answer, or null if it didn't work.
+async function pushRequest(path, body) {
+  try {
+    const response = await fetch(pushServerUrl() + path, {
+      method: body ? "POST" : "GET",
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined
+    });
+    return await response.json();
+  } catch (error) {
+    console.log("Reminder server:", error);
+    return null;
+  }
+}
+
+// What the server needs to know to remind you
+function pushPayload(subscription) {
+  const a = currentAccount() || {};
+  return {
+    id: pushId(),
+    subscription: subscription.toJSON(),
+    profile: {
+      name: (a.name || a.user || "").split(" ")[0],
+      gender: a.gender || "other",
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "Africa/Nairobi"
+    },
+    classes: data.timetable.map(function (c) {
+      return { day: c.day, start: c.start, end: c.end, unit: c.unit, name: unitName(c.unit), room: c.room };
+    }),
+    tasks: data.tasks.filter(function (t) { return !t.done && daysUntil(t.due) >= 0 && daysUntil(t.due) <= 60; }).map(function (t) {
+      return { title: t.title, type: t.type, due: t.due, unit: unitCode(t.unitId) };
+    })
+  };
+}
+
+function base64UrlToBytes(text) {
+  const b64 = text.replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(b64 + "===".slice((b64.length + 3) % 4)), function (c) { return c.charCodeAt(0); });
+}
+
+// Turn on: get the push address from the phone and send it to the server. Returns true if it worked.
+async function turnOnPush() {
+  if (!pushSupported()) {
+    toast("This browser can't get reminders while closed. On iPhone: install the app first (Share → Add to Home Screen).");
+    return false;
+  }
+  if (!confirm("To remind you even when the app is closed, your timetable, upcoming tasks, first name and gender are saved on the app's reminder server (not your password or marks). OK?")) return false;
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    const key = await pushRequest("/key");
+    if (!key || !key.publicKey) throw new Error("the reminder server didn't answer");
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64UrlToBytes(key.publicKey) });
+    }
+    const result = await pushRequest("/subscribe", pushPayload(subscription));
+    if (!result || !result.ok) throw new Error("the reminder server didn't save it");
+    localStorage.setItem(PUSH_KEY + ":" + currentUser, "on");
+    return true;
+  } catch (error) {
+    console.log("Push setup:", error);
+    toast("😕 Couldn't set up reminders for when the app is closed (" + error.message + "). They'll still work while it's open.");
+    return false;
+  }
+}
+
+async function turnOffPush() {
+  if (!pushOn()) return;
+  try { localStorage.removeItem(PUSH_KEY + ":" + currentUser); } catch (error) {}
+  await pushRequest("/unsubscribe", { id: pushId() });
+}
+
+// Send the latest timetable / tasks / name to the server (a few seconds after the last change)
+function schedulePushSync() {
+  if (!pushOn()) return;
+  clearTimeout(pushSyncTimer);
+  pushSyncTimer = setTimeout(syncPush, 3000);
+}
+async function syncPush() {
+  if (!pushOn()) return;
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    if (subscription) await pushRequest("/subscribe", pushPayload(subscription));
+  } catch (error) {
+    console.log("Push sync:", error);
+  }
+}
+
+// When the app opens: make sure the server has the latest copy
+setTimeout(function () { if (pushOn()) syncPush(); }, 5000);

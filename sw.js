@@ -12,13 +12,14 @@
    ========================================================= */
 
 // Change this name when you want to throw away all old saved copies.
-const CACHE_NAME = "study-tracker-v4";
+const CACHE_NAME = "study-tracker-v5";
 
 // The files the app needs. They are saved when the app is installed.
 const APP_FILES = [
   "./",
   "./index.html",
   "./css/style.css",
+  "./js/config.js",
   "./js/app.js",
   "./manifest.webmanifest",
   "./images/logo.svg",
@@ -30,7 +31,10 @@ const APP_FILES = [
 self.addEventListener("install", function (event) {
   event.waitUntil(
     caches.open(CACHE_NAME).then(function (cache) {
-      return cache.addAll(APP_FILES);
+      // save each file on its own, so one missing file can't stop the app from installing
+      return Promise.all(APP_FILES.map(function (file) {
+        return cache.add(file).catch(function () { console.log("Could not save " + file); });
+      }));
     })
   );
   self.skipWaiting();   // start using this new version straight away
@@ -91,7 +95,22 @@ self.addEventListener("fetch", function (event) {
   );
 });
 
-// 4. NOTIFICATION CLICK: tapping a reminder opens the app
+// 4. PUSH: a reminder from the reminder server arrived (this works even when the app is closed)
+self.addEventListener("push", function (event) {
+  let message = { title: "Study Tracker", body: "You have a reminder 📚" };
+  try { if (event.data) message = event.data.json(); } catch (error) {}
+  event.waitUntil(
+    self.registration.showNotification(message.title, {
+      body: message.body,
+      icon: "images/icon-192.png",
+      badge: "images/icon-192.png",
+      tag: message.tag || undefined,        // the same reminder twice replaces itself
+      vibrate: [200, 100, 200, 100, 300]
+    })
+  );
+});
+
+// 5. NOTIFICATION CLICK: tapping a reminder opens the app
 self.addEventListener("notificationclick", function (event) {
   event.notification.close();
   event.waitUntil(

@@ -8,4 +8,4 @@
    window.PUSH_SERVER_URL = "https://study-tracker-reminders.yourname.workers.dev";
    Leave it empty ("") and reminders only work while the app is open.
    ========================================================= */
-window.PUSH_SERVER_URL = "";
+window.PUSH_SERVER_URL = "https://study-tracker-reminders.samsonariba7.workers.dev";

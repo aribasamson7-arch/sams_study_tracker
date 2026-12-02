@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap">
   <!-- "?v=7" is a version number. Change it (v=8, v=9...) every time you update the CSS or JS,
        so browsers download the new file instead of using an old saved copy. -->
-  <link rel="stylesheet" href="css/style.css?v=11">
+  <link rel="stylesheet" href="css/style.css?v=13">
   <!-- Apply your saved light/dark choice straight away, so the page doesn't flash white -->
   <script>
     try { if (localStorage.getItem("studyTrackerTheme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}
@@ -82,6 +82,14 @@
         <div class="signup-step" data-step="1">
           <h2 class="signup-title">👋 Create your account</h2>
           <label>Your name <input type="text" id="suName" placeholder="e.g. Sam" autocomplete="name"></label>
+          <label>Gender <span class="optional">(so your reminders talk to you right 😉)</span>
+            <select id="suGender">
+              <option value="">Choose…</option>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+              <option value="other">Prefer not to say</option>
+            </select>
+          </label>
           <label>Username (to log in) <input type="text" id="suUser" placeholder="e.g. sam_cs" autocomplete="username" autocapitalize="none"></label>
           <label>Password (at least 6 characters) <input type="password" id="suPass" autocomplete="new-password"></label>
           <label>Type the password again <input type="password" id="suPass2" autocomplete="new-password"></label>
@@ -217,11 +225,24 @@
         <p class="hero-date" id="homeDate"></p>
         <h2 class="hero-title"><span id="homeGreeting">Hello</span> <span class="wave" id="homeEmoji">👋</span></h2>
         <p class="hero-sub">What would you like to do today?</p>
+        <!-- (1) Next class countdown + next exam (filled in by JavaScript, updates every 30 seconds) -->
+        <button type="button" class="next-card" id="nextCard" data-go="timetable">
+          <span class="next-icon" id="nextIcon">⏰</span>
+          <span class="next-text">
+            <span class="next-label" id="nextLabel">Next class</span>
+            <span class="next-title" id="nextTitle"></span>
+            <span class="next-sub" id="nextSub"></span>
+          </span>
+          <span class="next-count" id="nextCount"></span>
+        </button>
+        <p class="next-exam" id="nextExam" hidden></p>
+
         <div class="hero-actions">
           <button type="button" class="install-btn install-trigger" hidden>📲 Install app on this phone</button>
           <!-- Reminders: phone notifications 30 min before class, and for CATs / assignments -->
           <button type="button" class="install-btn remind-btn" id="remindOn">🔔 Turn on reminders</button>
-          <span class="remind-status" id="remindStatus" hidden>🔔 Reminders are ON
+          <span class="remind-status" id="remindStatus" hidden>🔔 Reminders are ON<span class="remind-mode" id="remindMode"></span>
+            <button type="button" class="link-btn" id="remindPush" hidden>📲 Also when the app is closed</button>
             <button type="button" class="link-btn" id="remindTest">Send a test</button>
             <button type="button" class="link-btn" id="remindOff">Turn off</button>
           </span>
@@ -235,6 +256,12 @@
 
       <!-- One tile per page. data-go="..." says which page the tile opens.
            style="--accent:..." gives each tile its own colour. -->
+      <!-- (5) Did you attend? Shows classes that ended in the last 3 days and are not marked yet -->
+      <div class="card attend-card" id="attendCard" hidden>
+        <h3>✅ Did you attend?</h3>
+        <ul class="list" id="attendList"></ul>
+      </div>
+
       <div class="tiles">
         <button type="button" class="tile" data-go="dashboard" style="--accent:#0d9488">
           <span class="tile-icon">📊</span><span class="tile-title">Dashboard</span><span class="tile-info">Your week at a glance</span>
@@ -288,6 +315,13 @@
       <div class="card">
         <h3 id="todayTitle">Today's classes</h3>
         <div id="todayClasses"></div>
+      </div>
+
+      <!-- (5) Attendance per unit -->
+      <div class="card">
+        <h3>✅ Attendance</h3>
+        <p class="hint">Most universities want you to attend at least 75% of classes to sit the exam. Mark classes on the Home page after they end.</p>
+        <div id="attendanceSummary"></div>
       </div>
 
       <div class="grid-2">
@@ -351,6 +385,18 @@
         <p class="hint import-status" id="ttImportStatus"></p>
       </div>
 
+      <!-- (10, 11) Share with classmates + add to phone calendar -->
+      <div class="card share-box">
+        <div class="import-text">
+          <h3>📲 Share &amp; save</h3>
+          <p class="hint">Send your timetable to a classmate (QR code or link), or put all your classes in your phone's calendar.</p>
+        </div>
+        <div class="import-actions">
+          <button type="button" class="btn" id="shareBtn">📲 Share timetable</button>
+          <button type="button" class="btn ghost" id="calendarBtn">📅 Add to calendar</button>
+        </div>
+      </div>
+
       <!-- Form to add a class, or edit one (JavaScript switches between the two) -->
       <form class="card form" id="classForm">
         <h3 class="form-title" id="formTitle">Add a class</h3>
@@ -395,6 +441,20 @@
         <label><input type="checkbox" id="showDone"> Show completed</label>
       </div>
       <ul class="list card" id="taskList"></ul>
+
+      <!-- (9) Exam countdown + revision plan -->
+      <div class="card" id="examCard">
+        <h3>🎯 Exam countdown</h3>
+        <p class="hint">Add your exams and CATs above (type "Exam" or "CAT"). They show here with the days left.</p>
+        <ul class="exam-list" id="examList"></ul>
+        <div class="plan-controls">
+          <label>Revision sessions per day
+            <select id="planPerDay"><option>1</option><option selected>2</option><option>3</option><option>4</option></select>
+          </label>
+          <button type="button" class="btn" id="planMake">🧠 Make my revision plan</button>
+        </div>
+        <div id="planBox"></div>
+      </div>
     </section>
 
     <!-- ===== NOTES (lecture notes saved by unit) ===== -->
@@ -428,6 +488,26 @@
     <!-- ===== STUDY TIMER ===== -->
     <section id="timer" class="section">
       <h2>Study timer</h2>
+
+      <!-- (7) Weekly goal, streak and badges -->
+      <div class="card goal-card">
+        <div class="goal-top">
+          <div class="streak" id="streakBox"><span class="streak-num" id="streakNum">0</span><span class="streak-label">day streak 🔥</span></div>
+          <div class="goal-main">
+            <div class="goal-head">
+              <strong>This week's goal</strong>
+              <label class="goal-set">Goal
+                <select id="goalHours"><option>3</option><option>5</option><option>7</option><option selected>10</option><option>14</option><option>20</option><option>25</option><option>30</option></select> h
+              </label>
+            </div>
+            <div class="bar-track goal-track"><div class="bar-fill" id="goalFill"></div></div>
+            <p class="hint" id="goalText"></p>
+          </div>
+        </div>
+        <h3 class="badges-title">🏅 Badges</h3>
+        <div class="badges" id="badgeList"></div>
+      </div>
+
       <div class="grid-2">
         <div class="card timer-card">
           <select id="timerUnit" class="unit-select"></select>
@@ -546,6 +626,53 @@
     </div>
   </div>
 
+  <!-- ===== POP-UP: SHARE TIMETABLE (QR code + link) ===== -->
+  <div class="modal" id="shareModal" hidden>
+    <div class="modal-card share-card" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+      <button type="button" class="icon-btn modal-close" id="shareClose" aria-label="Close">✕</button>
+      <h3 id="shareTitle">📲 Share your timetable</h3>
+      <p class="hint">Your classmate scans this with their phone camera, or opens the link. They get your classes and units (not your marks or tasks).</p>
+      <div class="qr-box" id="qrBox"></div>
+      <p class="hint" id="shareInfo"></p>
+      <div class="share-buttons">
+        <button type="button" class="btn" id="shareCopy">📋 Copy link</button>
+        <a class="btn ghost" id="shareWhatsapp" target="_blank" rel="noopener">💬 Send on WhatsApp</a>
+        <button type="button" class="btn ghost" id="shareNative" hidden>📤 Share…</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== POP-UP: ADD TO CALENDAR ===== -->
+  <div class="modal" id="calendarModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="calendarTitle">
+      <button type="button" class="icon-btn modal-close" id="calendarClose" aria-label="Close">✕</button>
+      <h3 id="calendarTitle">📅 Add to your calendar</h3>
+      <p class="hint">Then your phone reminds you 30 minutes before every class, even when this app is closed.</p>
+      <label class="check-row">Repeat every week for
+        <select id="calWeeks"><option value="8">8 weeks</option><option value="12">12 weeks</option><option value="15" selected>15 weeks</option><option value="18">18 weeks</option></select>
+      </label>
+      <h4 class="cal-h">Option 1: all classes at once (laptop or Samsung / iPhone calendar)</h4>
+      <button type="button" class="btn" id="calDownload">⬇️ Download calendar file (.ics)</button>
+      <p class="hint">Google Calendar on a laptop: Settings ⚙️ → Import &amp; export → Import → choose the file. On iPhone or Samsung, just open the file.</p>
+      <h4 class="cal-h">Option 2: one class at a time (works on any phone)</h4>
+      <ul class="list" id="calList"></ul>
+    </div>
+  </div>
+
+  <!-- ===== WELCOME TOUR (spotlight + tip) ===== -->
+  <div class="tour" id="tour" hidden>
+    <div class="tour-spot" id="tourSpot"></div>
+    <div class="tour-tip" id="tourTip" role="dialog" aria-live="polite">
+      <p class="tour-step" id="tourStep"></p>
+      <h4 id="tourTitle"></h4>
+      <p id="tourText"></p>
+      <div class="tour-buttons">
+        <button type="button" class="link-btn" id="tourSkip">Skip tour</button>
+        <button type="button" class="btn small" id="tourNext">Next →</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ===== POP-UP: MY PROFILE ===== -->
   <div class="modal" id="profileModal" hidden>
     <form class="modal-card profile-form" id="profileForm" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
@@ -553,6 +680,13 @@
       <h3 id="profileTitle">⚙️ My profile</h3>
       <p class="hint">Logged in as <strong id="pfUser"></strong></p>
       <label>Your name <input type="text" id="pfName" required></label>
+      <label>Gender
+        <select id="pfGender">
+          <option value="male">Male</option>
+          <option value="female">Female</option>
+          <option value="other">Prefer not to say</option>
+        </select>
+      </label>
       <label>University / college <input type="text" id="pfUni" placeholder="Type a short name, e.g. UON, KU"></label>
       <label>Course <input type="text" id="pfCourse" placeholder="Type a short form, e.g. CS, BCOM, BHR"></label>
       <div class="two-cols">
@@ -563,6 +697,7 @@
       </div>
       <label>eLearning / student portal link <span class="optional">(optional)</span> <input type="url" id="pfElearning" placeholder="https://..."></label>
       <label>Class WhatsApp group link <span class="optional">(optional)</span> <input type="url" id="pfWhatsapp" placeholder="https://chat.whatsapp.com/..."></label>
+      <button type="button" class="link-btn" id="pfTour">👋 Show me the welcome tour again</button>
       <div class="modal-buttons">
         <button type="button" class="btn small danger" id="pfDelete">Delete my account</button>
         <button type="submit" class="btn">Save</button>
@@ -615,6 +750,8 @@
   <!-- Small pop-up message, e.g. "Task added ✓" -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/app.js?v=11"></script>
+  <!-- Settings you can change (the reminder server address) -->
+  <script src="js/config.js?v=13"></script>
+  <script src="js/app.js?v=13"></script>
 </body>
 </html>

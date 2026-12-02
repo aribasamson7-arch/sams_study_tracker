@@ -1148,3 +1148,137 @@ html[data-theme="dark"] .unit-card .count { color: #a5b4fc; }
   .import-actions { width: 100%; }
   .import-actions > * { flex: 1; text-align: center; }
 }
+
+/* =========================================================
+   NEXT CLASS · ATTENDANCE · GOALS · EXAMS · SHARE · TOUR
+   ========================================================= */
+/* (1) next class countdown card */
+.next-card {
+  display: flex; align-items: center; gap: 14px; width: 100%;
+  padding: 16px 18px; margin-bottom: 10px; text-align: left; cursor: pointer;
+  font-family: var(--font); color: var(--text);
+  background: var(--active); border: 1px solid var(--chip); border-radius: 18px;
+  transition: transform 0.15s ease, background 0.3s ease, border-color 0.3s ease;
+}
+.next-card:hover { transform: translateY(-2px); }
+.next-icon { font-size: 1.9rem; flex: none; }
+.next-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.next-label { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.next-title { font-size: 1.05rem; font-weight: 700; color: var(--heading); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.next-sub { font-size: 0.85rem; color: var(--muted); }
+.next-count { flex: none; font-weight: 700; font-size: 0.95rem; color: var(--heading); background: var(--card); padding: 6px 12px; border-radius: 999px; }
+.next-count:empty { display: none; }
+.next-card.soon { background: var(--warning-bg); border-color: #f59e0b; }
+.next-card.soon .next-count, .next-card.soon .next-title { color: var(--warning); }
+.next-card.soon .next-icon { animation: bounce 0.8s ease infinite; }
+.next-card.now { background: color-mix(in srgb, #16a34a 14%, var(--card)); border-color: #16a34a; }
+.next-exam { font-size: 0.88rem; font-weight: 600; color: var(--heading); margin: 0 4px 16px; }
+
+/* (5) attendance */
+.attend-card h3 { margin-bottom: 4px; }
+.attend-btn {
+  flex: none; width: 42px; height: 38px; border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--card); font-size: 1.1rem;
+}
+.attend-btn.yes:hover { background: color-mix(in srgb, #16a34a 18%, var(--card)); }
+.attend-btn.no:hover { background: var(--danger-bg); }
+.att-low { color: var(--danger); font-weight: 700; }
+.att-mid { color: var(--warning); font-weight: 700; }
+.att-good { color: var(--success); font-weight: 700; }
+.att-fill-low { background: var(--danger); }
+.att-fill-mid { background: #f59e0b; }
+
+/* (7) goal, streak, badges */
+.goal-top { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+.streak {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  width: 96px; height: 96px; border-radius: 50%; flex: none;
+  background: linear-gradient(135deg, #fb923c, #ef4444); color: #fff;
+  box-shadow: 0 8px 20px rgba(239, 68, 68, 0.3);
+}
+.streak.cold { background: var(--soft); color: var(--muted); box-shadow: none; }
+.streak-num { font-size: 2rem; font-weight: 800; line-height: 1; }
+.streak-label { font-size: 0.7rem; font-weight: 600; }
+.goal-main { flex: 1; min-width: 200px; }
+.goal-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.goal-set { font-size: 0.82rem; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.goal-set select { flex: none; padding: 4px 8px; }
+.goal-track { height: 12px; }
+.goal-main .hint { margin: 8px 0 0; }
+.badges-title { margin-top: 18px !important; }
+.badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
+.badge-item {
+  display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px;
+  padding: 12px 8px; border-radius: 14px; border: 1px dashed var(--line); opacity: 0.55;
+}
+.badge-item.got { opacity: 1; border-style: solid; border-color: var(--chip); background: var(--active); }
+.badge-icon { font-size: 1.7rem; }
+.badge-name { font-size: 0.8rem; font-weight: 700; color: var(--heading); }
+.badge-how { font-size: 0.68rem; color: var(--muted); }
+
+/* (9) exams + revision plan */
+.exam-list { list-style: none; display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.exam-list .empty { color: var(--muted); }
+.exam-item { display: flex; align-items: center; gap: 14px; padding: 10px 12px; border-radius: 14px; background: var(--soft); }
+.exam-item .grow { display: flex; flex-direction: column; }
+.exam-days {
+  display: flex; flex-direction: column; align-items: center; flex: none; width: 58px;
+  font-size: 0.7rem; color: var(--muted); line-height: 1.1;
+}
+.exam-days strong { font-size: 1.5rem; }
+.exam-item.near .exam-days strong { color: var(--warning); }
+.exam-item.close { background: var(--danger-bg); }
+.exam-item.close .exam-days strong { color: var(--danger); }
+.plan-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 12px; }
+.plan-controls label { font-size: 0.82rem; font-weight: 600; display: flex; flex-direction: column; gap: 4px; }
+.plan-controls select { flex: none; }
+.plan-day { padding: 10px 0; border-top: 1px solid var(--line); }
+.plan-day.today .plan-date { color: var(--heading); }
+.plan-date { font-size: 0.8rem; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
+.plan-item { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 0.9rem; cursor: pointer; }
+.plan-item input { flex: none; width: 18px; height: 18px; accent-color: var(--primary); }
+.plan-item.done strong, .plan-item.done .meta { text-decoration: line-through; opacity: 0.6; }
+
+/* (10) share */
+.share-box { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.share-card { max-width: 440px; text-align: center; }
+.share-card h3 { text-align: left; }
+.share-card .hint { text-align: left; }
+.qr-box { display: grid; place-items: center; padding: 12px; margin: 8px auto; background: #ffffff; border-radius: 16px; width: min(300px, 100%); }
+.qr-box img { width: 100%; height: auto; image-rendering: pixelated; }
+.share-buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.share-buttons .btn { text-decoration: none; }
+
+/* (11) calendar */
+.cal-h { font-size: 0.92rem; margin: 16px 0 8px; color: var(--heading); }
+#calList li { padding: 8px 0; }
+
+/* (14) welcome tour */
+.tour { position: fixed; inset: 0; z-index: 400; }
+.tour-spot {
+  position: fixed; border-radius: 16px; pointer-events: none;
+  box-shadow: 0 0 0 9999px rgba(8, 15, 6, 0.68), 0 0 0 3px #a3e635;
+  transition: all 0.3s ease;
+}
+.tour-tip {
+  position: fixed; width: min(320px, calc(100vw - 24px)); padding: 16px 18px;
+  background: var(--card); border-radius: 18px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+  transition: top 0.3s ease, left 0.3s ease; animation: popIn 0.3s ease;
+}
+.tour-step { font-size: 0.72rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.tour-tip h4 { font-size: 1.1rem; color: var(--heading); margin: 2px 0 6px; }
+.tour-tip p { font-size: 0.9rem; }
+.tour-buttons { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
+.tour-buttons .link-btn { margin-top: 0; }
+
+@media (max-width: 760px) {
+  .next-card { padding: 14px; gap: 10px; }
+  .next-icon { font-size: 1.6rem; }
+  .next-count { font-size: 0.82rem; padding: 5px 10px; }
+  .streak { width: 80px; height: 80px; }
+  .streak-num { font-size: 1.7rem; }
+  .badges { grid-template-columns: repeat(3, 1fr); }
+}
+.hero .next-card { margin-top: 16px; }
+.hero .next-exam { margin-bottom: 0; }
+.remind-mode { font-weight: 500; color: var(--muted); }

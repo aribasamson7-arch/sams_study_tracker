@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap">
   <!-- "?v=7" is a version number. Change it (v=8, v=9...) every time you update the CSS or JS,
        so browsers download the new file instead of using an old saved copy. -->
-  <link rel="stylesheet" href="css/style.css?v=14">
+  <link rel="stylesheet" href="css/style.css?v=15">
   <!-- Apply your saved light/dark choice straight away, so the page doesn't flash white -->
   <script>
     try { if (localStorage.getItem("studyTrackerTheme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}
@@ -59,6 +59,7 @@
         <p class="login-note" id="loginNote">Your data is saved only on this device.</p>
         <button type="button" class="btn ghost signup-link" id="showSignup">✨ New here? Create an account</button>
         <button type="button" class="link-btn" id="forgotBtn">Forgot password?</button>
+        <button type="button" class="btn ghost cloud-login" id="cloudLoginRestore" hidden>☁️ Restore from cloud backup</button>
       </div>
 
       <!-- ----- FORGOT PASSWORD: choose a new one ----- -->
@@ -246,6 +247,8 @@
             <button type="button" class="link-btn" id="remindTest">Send a test</button>
             <button type="button" class="link-btn" id="remindOff">Turn off</button>
           </span>
+          <!-- Cloud backup: shown until it is turned on -->
+          <button type="button" class="install-btn cloud-hero" id="cloudHeroOn" hidden>☁️ Turn on cloud backup</button>
           <!-- Fingerprint login: set it up once, then log in with your finger -->
           <button type="button" class="install-btn finger-on-btn" id="fingerOn" hidden>👆 Turn on fingerprint login</button>
           <span class="remind-status" id="fingerStatus" hidden>👆 Fingerprint login is ON
@@ -602,7 +605,15 @@
     <button class="btn small ghost" id="exportBtn">Export backup</button>
     <label class="btn small ghost">Import backup<input type="file" id="importFile" accept=".json" hidden></label>
     <button class="btn small danger" id="resetBtn">Reset everything</button>
-    <p>Your data is saved in this browser only. Export a backup now and then.</p>
+    <p>Your data is saved in this browser. Export a backup now and then, or turn on cloud backup.</p>
+    <!-- Cloud backup (only shown when BACKUP_SERVER_URL is set in js/config.js) -->
+    <div class="cloud-box" id="cloudBox" hidden>
+      <span class="cloud-status" id="cloudStatus" role="status"></span>
+      <button type="button" class="btn small" id="cloudOn">☁️ Turn on cloud backup</button>
+      <button type="button" class="btn small ghost" id="cloudNow" hidden>Back up now</button>
+      <button type="button" class="btn small ghost" id="cloudRestore" hidden>Restore</button>
+      <button type="button" class="link-btn" id="cloudOff" hidden>Turn off</button>
+    </div>
   </footer>
     </div><!-- end of .main -->
   </div><!-- end of .app -->
@@ -702,6 +713,22 @@
     </div>
   </div>
 
+  <!-- ===== POP-UP: CLOUD BACKUP (password / choose a copy) ===== -->
+  <div class="modal" id="cloudModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="cloudTitle">
+      <button type="button" class="icon-btn modal-close" id="cloudClose" aria-label="Close">✕</button>
+      <h3 id="cloudTitle">☁️ Cloud backup</h3>
+      <p class="hint" id="cloudText"></p>
+      <form id="cloudAsk" class="login-form">
+        <label for="cloudPass">Your password</label>
+        <input type="password" id="cloudPass" autocomplete="current-password" required>
+        <p class="login-error" id="cloudError" role="alert"></p>
+        <button type="submit" class="btn" id="cloudGo">Turn on</button>
+      </form>
+      <div class="cloud-pick" id="cloudPick" hidden></div>
+    </div>
+  </div>
+
   <!-- ===== POP-UP: MY PROFILE ===== -->
   <div class="modal" id="profileModal" hidden>
     <form class="modal-card profile-form" id="profileForm" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
@@ -780,7 +807,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Settings you can change (the reminder server address) -->
-  <script src="js/config.js?v=14"></script>
-  <script src="js/app.js?v=14"></script>
+  <script src="js/config.js?v=15"></script>
+  <script src="js/app.js?v=15"></script>
 </body>
 </html>

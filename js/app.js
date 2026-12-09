@@ -29,6 +29,7 @@
     19. Course & university picker (type "CS", "BHR", "UON"...)
     20. Next class countdown, morning summary, attendance, streaks & badges, exam plan
     21. Share timetable (QR / link), add to calendar, welcome tour
+    22. Cloud backup (locked copy online, restore on a new phone)
    ========================================================= */
 
 
@@ -98,6 +99,7 @@ function saveData() {
     console.log("Could not save data:", error);
   }
   schedulePushSync();   // if phone reminders are on, send the new timetable / tasks to the reminder server
+  scheduleCloudBackup();   // if cloud backup is on, send a locked copy online soon (section 22)
 }
 
 // "data" holds everything for the logged-in user: units, tasks, study sessions and timetable.
@@ -1386,7 +1388,8 @@ function setupChat() {
    IMPORTANT: no password is written in this code. Only a
    scrambled version (a "hash") is saved, on the device.
    This is a privacy screen for the device, not bank-level
-   security. Nothing is ever sent to a server.
+   security. The password itself is never sent anywhere (cloud
+   backup, section 22, only sends data locked with it).
    --------------------------------------------------------- */
 const ACCOUNTS_KEY = "studyTrackerAccounts";   // the list of accounts on this device
 const LAST_USER_KEY = "studyTrackerLastUser";   // who logged in last (to fill in the username)
@@ -1487,6 +1490,9 @@ function startSession(user) {
   showReminderState();
   showFingerState();
   checkReminders();
+  showCloudState();
+  const cloud = getCloud();
+  if (cloud && cloud.on && cloud.dirty) scheduleCloudBackup();   // changes that weren't backed up last time
 }
 
 // Hide the login screen and show the app
@@ -1541,7 +1547,7 @@ function setupLogin() {
       enterApp("Welcome back, " + (account.name || account.user).split(" ")[0] + "! 👋");
       afterEnter();
     } else {
-      $("loginError").textContent = account ? "Wrong password. Try again." : "No account with that username on this device. Tap \"Create an account\".";
+      $("loginError").textContent = account ? "Wrong password. Try again." : "No account with that username on this device. Tap \"Create an account\"" + (cloudServerUrl() ? ", or \"Restore from cloud backup\" if you backed up before." : ".");
       $("loginPass").value = "";
       $("loginCard").classList.remove("shake");
       void $("loginCard").offsetWidth;          // restart the shake animation
@@ -1576,6 +1582,7 @@ function setupLogin() {
     if (pass.length < 6) { $("resetError").textContent = "Please use at least 6 characters."; return; }
     if (pass !== $("resetPass2").value) { $("resetError").textContent = "The two passwords are different."; return; }
     updateAccount(user, { hash: await hashText(user + ":" + pass) });
+    cloudNewPassword(user, pass);   // the cloud backup gets locked with the new password too
     showLoginPart("login");
     $("loginPass").value = "";
     toast("New password saved ✓ Log in with it now.");
@@ -1875,6 +1882,7 @@ function setupProfile() {
       const notes = await getAllNotes();
       for (const n of notes) await removeNote(n.id);
     } catch (error) {}
+    await cloudDeleteAccount(currentUser);   // the online copy goes too
     [STORAGE_KEY, "studyTrackerFingerprint", "studyTrackerReminders"].forEach(function (base) {
       try { localStorage.removeItem(userKey(base)); } catch (error) {}
     });
@@ -2679,6 +2687,7 @@ setupNotes();
 $("taskDue").value = todayString();
 renderAll();
 setupProfile();
+setupCloud();
 setupLogin();   // shows the welcome screen (or goes straight in if already logged in)
 
 
@@ -4736,3 +4745,402 @@ async function syncPush() {
 
 // When the app opens: make sure the server has the latest copy
 setTimeout(function () { if (pushOn()) syncPush(); }, 5000);
+
+
+/* ---------------------------------------------------------
+   22. CLOUD BACKUP
+   Keeps a copy of your tracker online (on your own free
+   Cloudflare server, see cloud-backup/SETUP-CLOUD-BACKUP.md),
+   so a lost, broken or reset phone doesn't mean lost work.
+
+   PRIVATE: before anything leaves the phone it is locked
+   (encrypted with AES) using a key made from YOUR password.
+   The server only stores scrambled text. Without your
+   password nobody can read it, not even the server owner.
+   That also means: forget your password AND lose your phone,
+   and the backup can't be opened. Notes files (PDFs, photos)
+   are too big and are not included.
+
+   - Turn it on once (it asks for your password).
+   - After that, every change is backed up automatically
+     (a few seconds after you stop typing, at most every
+     10 minutes, and when you leave the app).
+   - On a new phone: type your username and password on the
+     welcome screen and tap "Restore from cloud backup".
+   --------------------------------------------------------- */
+const CLOUD_KEY = "studyTrackerCloud";      // + ":username" = { enc, auth, on, last, dirty, newEnc, newAuth }
+const CLOUD_WAIT = 20 * 1000;               // back up 20 seconds after the last change...
+const CLOUD_GAP = 10 * 60 * 1000;           // ...but not more often than every 10 minutes
+let cloudTimer = null;
+let cloudBusy = false;
+
+function cloudServerUrl() {
+  const url = String(window.BACKUP_SERVER_URL || "").trim().replace(/\/+$/, "");
+  return /^https:\/\//.test(url) ? url : "";
+}
+
+// This user's saved cloud settings (or null if cloud backup was never turned on)
+function getCloud(user) {
+  try { return JSON.parse(localStorage.getItem(CLOUD_KEY + ":" + (user || currentUser))) || null; } catch (error) { return null; }
+}
+function setCloud(state, user) {
+  try {
+    if (state) localStorage.setItem(CLOUD_KEY + ":" + (user || currentUser), JSON.stringify(state));
+    else localStorage.removeItem(CLOUD_KEY + ":" + (user || currentUser));
+  } catch (error) {}
+}
+
+// Bytes <-> text. Done in pieces so big backups don't crash the browser.
+function cloudBytesToBase64(bytes) {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+function cloudBase64ToBytes(text) {
+  const raw = atob(text);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
+function cloudHex(bytes) {
+  return Array.from(bytes).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
+}
+
+// The backup's name on the server: a scramble of the username (the server never sees the real one)
+function cloudId(user) {
+  return hashText("study-tracker-id:" + String(user).trim().toLowerCase());
+}
+
+// Turn the password into two secrets (this takes about a second on purpose, so guessing is slow):
+//   enc  = the key that locks and unlocks the backup (never leaves the phone)
+//   auth = the "door key" the server checks before it lets you read or replace the backup
+async function cloudKeys(user, pass) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveBits"]);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({
+    name: "PBKDF2", hash: "SHA-256", iterations: 210000,
+    salt: new TextEncoder().encode("study-tracker-cloud:" + String(user).trim().toLowerCase())
+  }, base, 512));
+  return { enc: cloudBytesToBase64(bits.slice(0, 32)), auth: cloudHex(bits.slice(32)) };
+}
+
+function cloudAesKey(enc) {
+  return crypto.subtle.importKey("raw", cloudBase64ToBytes(enc), "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+async function cloudLock(enc, object) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const locked = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, await cloudAesKey(enc), new TextEncoder().encode(JSON.stringify(object))));
+  const all = new Uint8Array(12 + locked.length);
+  all.set(iv); all.set(locked, 12);
+  return cloudBytesToBase64(all);
+}
+async function cloudUnlock(enc, blob) {
+  const all = cloudBase64ToBytes(blob);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: all.slice(0, 12) }, await cloudAesKey(enc), all.slice(12));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+// Talk to the backup server. Returns { status, body }; status 0 = no internet / server down.
+async function cloudRequest(path, body, keepalive) {
+  try {
+    const response = await fetch(cloudServerUrl() + path, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body), keepalive: !!keepalive
+    });
+    let answer = {};
+    try { answer = await response.json(); } catch (error) {}
+    return { status: response.status, body: answer };
+  } catch (error) {
+    return { status: 0, body: {} };
+  }
+}
+
+// What goes into the backup: your profile (without the password hash) and your tracker
+function cloudPackage(user, trackerData) {
+  const account = Object.assign({}, findAccount(user));
+  delete account.hash;
+  return { v: 1, account: account, data: trackerData, savedAt: new Date().toISOString() };
+}
+
+// "5 minutes ago", "2 days ago"...
+function cloudAgo(time) {
+  const minutes = Math.round((Date.now() - time) / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return minutes + " min ago";
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return hours + (hours === 1 ? " hour ago" : " hours ago");
+  const days = Math.round(hours / 24);
+  return days + (days === 1 ? " day ago" : " days ago");
+}
+function cloudWhen(time) {
+  return new Date(time).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+}
+
+// --- Send a backup now. Used by the timer, the "Back up now" button and when you leave the app. ---
+async function cloudBackupNow(options) {
+  options = options || {};
+  const user = options.user || currentUser;
+  const state = getCloud(user);
+  if (!cloudServerUrl() || !user || !state || !state.on || cloudBusy) return false;
+  clearTimeout(cloudTimer);
+  cloudBusy = true;
+  showCloudState("saving");
+  let trackerData = data;
+  if (user !== currentUser) {   // e.g. after "Forgot password" on the welcome screen
+    try { trackerData = JSON.parse(localStorage.getItem(STORAGE_KEY + ":" + user)) || emptyData(); } catch (error) { trackerData = emptyData(); }
+  }
+  // After a new password: lock with the NEW key, and tell the server to swap the door key
+  const enc = state.newEnc || state.enc;
+  const body = { id: await cloudId(user), auth: state.auth, blob: await cloudLock(enc, cloudPackage(user, trackerData)) };
+  if (state.newAuth) body.newAuth = state.newAuth;
+  const result = await cloudRequest("/backup/save", body, options.keepalive && body.blob.length < 60000);
+  cloudBusy = false;
+  const fresh = getCloud(user) || state;
+  if (result.status === 200) {
+    if (fresh.newAuth) { fresh.enc = fresh.newEnc; fresh.auth = fresh.newAuth; delete fresh.newEnc; delete fresh.newAuth; }
+    fresh.last = result.body.updated || Date.now();
+    fresh.dirty = false;
+    fresh.error = "";
+  } else {
+    fresh.dirty = true;
+    fresh.error = result.status === 0 ? "offline" : result.status === 403 ? "locked" : "server";
+  }
+  setCloud(fresh, user);
+  showCloudState();
+  if (fresh.dirty && result.status !== 403 && user === currentUser) cloudTimer = setTimeout(cloudBackupNow, CLOUD_GAP);   // try again later
+  return result.status === 200;
+}
+
+// Called by saveData(): something changed, back it up soon
+function scheduleCloudBackup() {
+  const state = getCloud();
+  if (!cloudServerUrl() || !state || !state.on) return;
+  if (!state.dirty) { state.dirty = true; setCloud(state); }
+  clearTimeout(cloudTimer);
+  const wait = Math.max(CLOUD_WAIT, (state.last || 0) + CLOUD_GAP - Date.now());
+  cloudTimer = setTimeout(cloudBackupNow, wait);
+  showCloudState();
+}
+
+// --- Show the right buttons and the "Last backed up..." line ---
+function showCloudState(saving) {
+  const url = cloudServerUrl();
+  $("cloudBox").hidden = !url || !currentUser;
+  $("cloudLoginRestore").hidden = !url;
+  if (!url) return;
+  $("loginNote").textContent = "Your data is saved on this device. Turned on cloud backup before? You can restore it on any phone.";
+  if (!currentUser) return;
+  const state = getCloud();
+  const on = !!(state && state.on);
+  $("cloudOn").hidden = on;
+  $("cloudHeroOn").hidden = on;
+  $("cloudNow").hidden = !on;
+  $("cloudRestore").hidden = !on;
+  $("cloudOff").hidden = !on;
+  let text = "☁️ Cloud backup is OFF. Turn it on so a lost phone doesn't mean lost work.";
+  if (on) {
+    if (saving === "saving") text = "☁️ Backing up…";
+    else if (state.error === "offline") text = "☁️ Not backed up: no internet. It will try again.";
+    else if (state.error === "locked") text = "☁️ Your password was changed on another phone. Tap \"Turn off\", then turn cloud backup on again with the new password.";
+    else if (state.error === "server") text = "☁️ The backup server had a problem. It will try again.";
+    else if (state.last) text = "☁️ Backed up " + cloudAgo(state.last) + (state.dirty ? " · new changes waiting" : " ✓");
+    else text = "☁️ Cloud backup is ON. Waiting for the first backup…";
+  }
+  $("cloudStatus").textContent = text;
+}
+
+// --- Ask for the password (pop-up) and check it against this account ---
+function askCloudPassword(title, text) {
+  return new Promise(function (resolve) {
+    $("cloudTitle").textContent = title;
+    $("cloudText").textContent = text;
+    $("cloudPass").value = "";
+    $("cloudError").textContent = "";
+    $("cloudAsk").hidden = false;
+    $("cloudPick").hidden = true;
+    $("cloudModal").hidden = false;
+    setTimeout(function () { $("cloudPass").focus(); }, 50);
+    cloudResolve = resolve;
+  });
+}
+let cloudResolve = null;
+function closeCloudModal(value) {
+  $("cloudModal").hidden = true;
+  $("cloudGo").disabled = false;
+  if (cloudResolve) { const done = cloudResolve; cloudResolve = null; done(value); }
+}
+
+// --- Turn on (from the footer or the Home page) ---
+async function turnOnCloud() {
+  if (!crypto.subtle) { alert("Your browser can't lock the backup here. Open the site from its https:// link."); return; }
+  const keys = await askCloudPassword("☁️ Turn on cloud backup",
+    "Type your password. It makes the key that locks your backup, so only you can open it. Remember it: without it, a backup can't be opened on a new phone.");
+  if (!keys) return;
+  const id = await cloudId(currentUser);
+  const found = await cloudRequest("/backup/load", { id: id, auth: keys.auth });
+  if (found.status === 0) { alert("No internet (or the backup server is down). Try again later."); return; }
+  if (found.status === 403) {
+    alert("Someone already has a cloud backup under the username \"" + currentUser + "\" with a different password. If it's yours, log in with the password you used then. If not, create a new account with another username to use cloud backup.");
+    return;
+  }
+  setCloud({ enc: keys.enc, auth: keys.auth, on: true, last: 0, dirty: true, error: "" });
+  if (found.status === 200 && found.body.blob) {
+    if (confirm("You already have a cloud backup from " + cloudWhen(found.body.updated) + ".\n\nOK = load it on this phone (replaces what's here)\nCancel = keep this phone's data and back it up instead")) {
+      await useCloudCopy(found.body.blob, keys.enc);
+      return;
+    }
+  }
+  if (await cloudBackupNow()) toast("Cloud backup is ON ☁️ Your data is safe.");
+  else toast("Cloud backup is ON. The first backup will be sent when you're online.");
+}
+
+// Put a downloaded backup into this account
+async function useCloudCopy(blob, enc) {
+  let copy;
+  try { copy = await cloudUnlock(enc, blob); } catch (error) { alert("That backup couldn't be opened."); return false; }
+  if (!copy || !copy.data || !copy.data.units) { alert("That backup is empty or damaged."); return false; }
+  data = copy.data;
+  if (!data.timetable) data.timetable = [];
+  if (!data.tasks) data.tasks = [];
+  if (!data.sessions) data.sessions = [];
+  saveData();
+  renderAll();
+  toast("Backup restored ✓");
+  return true;
+}
+
+// --- Restore from the footer (logged in): pick the newest or the older copy ---
+async function restoreFromCloud() {
+  const state = getCloud();
+  if (!state) return;
+  const result = await cloudRequest("/backup/load", { id: await cloudId(currentUser), auth: state.auth });
+  if (result.status === 0) { alert("No internet (or the backup server is down). Try again later."); return; }
+  if (result.status === 404) { alert("There's no cloud backup yet. Tap \"Back up now\" first."); return; }
+  if (result.status !== 200) { alert("The cloud backup didn't accept your key. Turn cloud backup off and on again."); return; }
+  const copies = [{ blob: result.body.blob, time: result.body.updated, label: "Newest copy" }];
+  if (result.body.prevBlob) copies.push({ blob: result.body.prevBlob, time: result.body.prevUpdated, label: "Older copy" });
+  $("cloudTitle").textContent = "☁️ Restore a backup";
+  $("cloudText").textContent = "This replaces the units, tasks, marks and timetable on this phone with the copy you choose. Your notes files stay as they are.";
+  $("cloudAsk").hidden = true;
+  $("cloudPick").hidden = false;
+  $("cloudPick").innerHTML = "";
+  copies.forEach(function (copy) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn";
+    button.textContent = copy.label + " · " + cloudWhen(copy.time);
+    button.addEventListener("click", async function () {
+      closeCloudModal(null);
+      clearTimeout(cloudTimer);
+      await useCloudCopy(copy.blob, state.enc);
+    });
+    $("cloudPick").appendChild(button);
+  });
+  $("cloudModal").hidden = false;
+}
+
+// --- Turn off (the online copy can be kept or deleted) ---
+async function turnOffCloud() {
+  const state = getCloud();
+  if (!state) return;
+  if (!confirm("Turn off cloud backup on this phone?")) return;
+  clearTimeout(cloudTimer);
+  if (confirm("Also DELETE the copy saved online?\n\nOK = delete it\nCancel = keep it (you can still restore it on another phone)")) {
+    const result = await cloudRequest("/backup/delete", { id: await cloudId(currentUser), auth: state.auth });
+    if (result.status === 403) alert("The online copy is locked with a newer password (changed on another phone), so it was kept. Log in on that phone to delete it.");
+    else if (result.status !== 200) { alert("Couldn't reach the backup server, so the online copy was NOT deleted. Cloud backup stays on; try again later."); return; }
+  }
+  setCloud(null);
+  showCloudState();
+  toast("Cloud backup is OFF");
+}
+
+// --- On the welcome screen: get your account back on a new phone ---
+async function restoreOnNewPhone() {
+  const user = $("loginUser").value.trim();
+  const pass = $("loginPass").value;
+  $("loginError").textContent = "";
+  if (!user || !pass) { $("loginError").textContent = "Type the username and password you used with cloud backup, then tap Restore."; return; }
+  if (findAccount(user)) { $("loginError").textContent = "That account is already on this phone. Log in, then use \"Restore\" in the cloud backup box at the bottom."; return; }
+  if (!crypto.subtle) { $("loginError").textContent = "Your browser can't do this here. Open the site from its https:// link."; return; }
+  const button = $("cloudLoginRestore");
+  button.disabled = true;
+  button.textContent = "☁️ Looking for your backup…";
+  try {
+    const keys = await cloudKeys(user, pass);
+    const result = await cloudRequest("/backup/load", { id: await cloudId(user), auth: keys.auth });
+    if (result.status === 0) { $("loginError").textContent = "No internet (or the backup server is down). Try again later."; return; }
+    if (result.status === 404 || result.status === 403) { $("loginError").textContent = "No cloud backup matches that username and password."; return; }
+    if (result.status !== 200) { $("loginError").textContent = "The backup server had a problem. Try again later."; return; }
+    let copy;
+    try { copy = await cloudUnlock(keys.enc, result.body.blob); } catch (error) { $("loginError").textContent = "That backup couldn't be opened."; return; }
+    const realUser = (copy.account && copy.account.user) || user;
+    const account = Object.assign({}, copy.account || {}, { user: realUser, hash: await hashText(realUser + ":" + pass) });
+    const list = getAccounts();
+    list.push(account);
+    saveAccounts(list);
+    try { localStorage.setItem(STORAGE_KEY + ":" + realUser, JSON.stringify(copy.data || emptyData())); } catch (error) {}
+    setCloud({ enc: keys.enc, auth: keys.auth, on: true, last: result.body.updated, dirty: false, error: "" }, realUser);
+    startSession(realUser);
+    enterApp("Welcome back, " + (account.name || realUser).split(" ")[0] + "! Your backup is restored ☁️");
+    afterEnter();
+  } finally {
+    button.disabled = false;
+    button.textContent = "☁️ Restore from cloud backup";
+  }
+}
+
+// After "Forgot password": the next backup re-locks everything with the new password
+async function cloudNewPassword(user, pass) {
+  const state = getCloud(user);
+  if (!state || !cloudServerUrl()) return;
+  const keys = await cloudKeys(user, pass);
+  state.newEnc = keys.enc;
+  state.newAuth = keys.auth;
+  state.dirty = true;
+  setCloud(state, user);
+  cloudBackupNow({ user: user });
+}
+
+// When an account is deleted: delete its online copy too
+async function cloudDeleteAccount(user) {
+  const state = getCloud(user);
+  if (state && cloudServerUrl()) {
+    const id = await cloudId(user);
+    const result = await cloudRequest("/backup/delete", { id: id, auth: state.auth });
+    if (result.status === 403 && state.newAuth) await cloudRequest("/backup/delete", { id: id, auth: state.newAuth });
+  }
+  setCloud(null, user);
+}
+
+function setupCloud() {
+  $("cloudOn").addEventListener("click", turnOnCloud);
+  $("cloudHeroOn").addEventListener("click", turnOnCloud);
+  $("cloudNow").addEventListener("click", async function () {
+    if (await cloudBackupNow()) toast("Backed up ☁️");
+  });
+  $("cloudRestore").addEventListener("click", restoreFromCloud);
+  $("cloudOff").addEventListener("click", turnOffCloud);
+  $("cloudLoginRestore").addEventListener("click", restoreOnNewPhone);
+  $("cloudClose").addEventListener("click", function () { closeCloudModal(null); });
+  $("cloudModal").addEventListener("click", function (event) { if (event.target === this) closeCloudModal(null); });
+  $("cloudAsk").addEventListener("submit", async function (event) {
+    event.preventDefault();
+    const account = currentAccount();
+    const pass = $("cloudPass").value;
+    if (!account || await hashText(account.user + ":" + pass) !== account.hash) {
+      $("cloudError").textContent = "Wrong password. Try again.";
+      return;
+    }
+    $("cloudGo").disabled = true;
+    $("cloudError").textContent = "Making your key…";
+    closeCloudModal(await cloudKeys(account.user, pass));
+  });
+  // Leaving the app (switching apps, locking the phone): send waiting changes right away
+  document.addEventListener("visibilitychange", function () {
+    const state = currentUser ? getCloud() : null;
+    if (document.visibilityState === "hidden" && state && state.on && state.dirty) cloudBackupNow({ keepalive: true });
+  });
+  // The "x min ago" text stays fresh
+  setInterval(function () { if (currentUser && !cloudBusy) showCloudState(); }, 60 * 1000);
+  showCloudState();
+}

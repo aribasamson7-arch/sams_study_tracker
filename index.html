@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap">
   <!-- "?v=7" is a version number. Change it (v=8, v=9...) every time you update the CSS or JS,
        so browsers download the new file instead of using an old saved copy. -->
-  <link rel="stylesheet" href="css/style.css?v=13">
+  <link rel="stylesheet" href="css/style.css?v=14">
   <!-- Apply your saved light/dark choice straight away, so the page doesn't flash white -->
   <script>
     try { if (localStorage.getItem("studyTrackerTheme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}
@@ -135,7 +135,7 @@
           <label class="preset-card upload-card">
             <strong>📄 Upload your timetable</strong>
             <span>PDF, photo or screenshot. The app reads it and fills in your classes for you.</span>
-            <input type="file" id="suImportFile" accept=".pdf,image/*" hidden>
+            <input type="file" id="suImportFile" accept=".pdf,image/*,.xlsx,.xls,.csv" hidden>
           </label>
           <p class="hint import-status" id="suImportStatus"></p>
           <p class="hint">Or add your classes one by one (you can also skip this and do it later):</p>
@@ -348,12 +348,16 @@
     <!-- ===== UNITS ===== -->
     <section id="units" class="section">
       <h2>My units</h2>
+      <p class="hint">Add a unit below, or tap ✎ next to a unit to change its code, name, credits or lecturer. A new code is changed everywhere: timetable, tasks, notes, marks and attendance.</p>
+      <!-- Form to add a unit, or edit one (JavaScript switches between the two) -->
       <form class="card form" id="unitForm">
+        <h3 class="form-title" id="unitFormTitle">Add a unit</h3>
         <input type="text" id="unitCode" placeholder="Unit code (e.g. CCS 101)" required>
         <input type="text" id="unitName" placeholder="Unit name" required>
         <input type="number" id="unitCredits" placeholder="Credit hours" min="1" max="10" value="3" required>
         <input type="text" id="unitLecturer" placeholder="Lecturer (optional)">
-        <button type="submit" class="btn">Add unit</button>
+        <button type="submit" class="btn" id="unitSubmit">Add unit</button>
+        <button type="button" class="btn ghost" id="unitCancel" hidden>Cancel</button>
       </form>
       <div class="card">
         <table class="table">
@@ -366,17 +370,34 @@
     <!-- ===== TIMETABLE ===== -->
     <section id="timetable" class="section">
       <h2>Weekly timetable</h2>
-      <p class="hint">Classes changed? Add, edit (✎) or delete (✕) them here. Changes are saved on this device.</p>
+      <p class="hint">Choose how you want to change your timetable. Changes are saved on this device.</p>
 
-      <!-- Upload a timetable: the app reads it and fills in the classes -->
-      <div class="card import-box">
+      <!-- THREE WAYS to change the timetable. data-tt says which panel each button opens. -->
+      <div class="tt-options">
+        <button type="button" class="tile tt-option" data-tt="upload" style="--accent:#2563eb">
+          <span class="tile-icon">📤</span><span class="tile-title">Upload a timetable</span>
+          <span class="tile-info">PDF, photo, Excel or CSV from your documents</span>
+        </button>
+        <button type="button" class="tile tt-option active" data-tt="add" style="--accent:#16a34a">
+          <span class="tile-icon">➕</span><span class="tile-title">Add a class</span>
+          <span class="tile-info">Type the unit code, name, day, time and venue</span>
+        </button>
+        <button type="button" class="tile tt-option" data-tt="edit" style="--accent:#7c3aed">
+          <span class="tile-icon">✎</span><span class="tile-title">Edit a class</span>
+          <span class="tile-info">Fix a unit code, name, time or venue</span>
+        </button>
+      </div>
+
+      <!-- Option 1: UPLOAD. The app reads the file and shows you the classes it found, to check before saving -->
+      <div class="card import-box" id="ttUploadPanel" hidden>
         <div class="import-text">
           <h3>📄 Upload your timetable</h3>
-          <p class="hint">PDF, photo or screenshot of your timetable. The app reads it and shows you the classes it found, so you can check them before saving.</p>
+          <p class="hint">A PDF, photo or screenshot, or an Excel / CSV file (a list with Day, Unit code, Unit name, Start, End, Venue, or a grid with days down the side and times along the top). You check the classes, and can type any missing unit names, before saving.</p>
         </div>
         <div class="import-actions">
-          <label class="btn">Choose file<input type="file" id="ttImportFile" accept=".pdf,image/*" hidden></label>
+          <label class="btn">Choose file<input type="file" id="ttImportFile" accept=".pdf,image/*,.xlsx,.xls,.csv" hidden></label>
           <button type="button" class="btn ghost" id="ttPasteBtn">Paste text</button>
+          <button type="button" class="btn ghost" id="ttDownload">⬇️ Download as Excel (CSV)</button>
         </div>
         <div class="paste-box" id="ttPasteBox" hidden>
           <textarea id="ttPasteText" rows="5" placeholder="Paste your timetable text here, e.g.&#10;MONDAY  CCS 115 (TB2) 9am-12pm&#10;TUESDAY CIR 103 (NL2) 12pm-3pm"></textarea>
@@ -397,7 +418,7 @@
         </div>
       </div>
 
-      <!-- Form to add a class, or edit one (JavaScript switches between the two) -->
+      <!-- Options 2 and 3: ADD a class, or EDIT one (JavaScript switches between the two) -->
       <form class="card form" id="classForm">
         <h3 class="form-title" id="formTitle">Add a class</h3>
         <select id="ttDay" required>
@@ -408,10 +429,16 @@
           <option>Friday</option>
           <option>Saturday</option>
         </select>
-        <select id="ttUnit" required></select>
+        <!-- Type any unit code. Your saved units are suggested as you type (the datalist). -->
+        <input type="text" id="ttUnit" list="ttUnitList" placeholder="Unit code (e.g. CCS 121)" autocomplete="off" required>
+        <datalist id="ttUnitList"></datalist>
+        <input type="text" id="ttUnitName" placeholder="Unit name (e.g. Introduction to Programming)">
         <input type="text" id="ttRoom" placeholder="Venue (e.g. TB2, LAB 5, Online)" required>
         <label class="time-field">Start <input type="time" id="ttStart" required></label>
         <label class="time-field">End <input type="time" id="ttEnd" required></label>
+        <!-- Only shown while editing: change the code for the whole unit, not just this class -->
+        <label class="check-field" id="ttRenameRow" hidden><input type="checkbox" id="ttRenameAll"> Change this unit's code everywhere (all its classes, tasks, notes, marks and attendance)</label>
+        <p class="hint form-note" id="ttFormNote">A new unit code adds a new unit. The name you type is saved for that unit everywhere.</p>
         <button type="submit" class="btn" id="ttSubmit">Add class</button>
         <button type="button" class="btn ghost" id="ttCancel" hidden>Cancel</button>
       </form>
@@ -434,7 +461,9 @@
           <option>Lab / Practical</option>
           <option>Reading</option>
         </select>
-        <input type="date" id="taskDue" required>
+        <!-- The day AND the exact time it starts / is due -->
+        <label class="time-field">Day <input type="date" id="taskDue" required></label>
+        <label class="time-field">Time <input type="time" id="taskTime" required></label>
         <button type="submit" class="btn">Add task</button>
       </form>
       <div class="filters">
@@ -751,7 +780,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Settings you can change (the reminder server address) -->
-  <script src="js/config.js?v=13"></script>
-  <script src="js/app.js?v=13"></script>
+  <script src="js/config.js?v=14"></script>
+  <script src="js/app.js?v=14"></script>
 </body>
 </html>

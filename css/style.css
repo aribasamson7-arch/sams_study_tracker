@@ -1308,3 +1308,14 @@ html[data-theme="dark"] .unit-card .count { color: #a5b4fc; }
 #ttUploadPanel .import-actions > * { flex: 1 1 140px; white-space: nowrap; text-align: center; }
 /* the "Classes found" window is wider now that each row also has a unit name */
 #importModal .modal-card { max-width: 900px; }
+
+/* ---------- Cloud backup ---------- */
+.cloud-box { width: calc(100% - 72px); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+.cloud-box[hidden] { display: none; }
+.cloud-status { flex: 1 1 220px; font-weight: 600; color: var(--heading); }
+.cloud-box .link-btn { margin-top: 0; }
+.cloud-hero { background: #0284c7; color: #ffffff; animation: none; }
+.cloud-login { width: 100%; margin-top: 10px; }
+.cloud-login[hidden] { display: none; }
+.cloud-pick { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.cloud-pick[hidden], #cloudAsk[hidden] { display: none; }

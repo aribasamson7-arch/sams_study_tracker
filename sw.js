@@ -12,7 +12,7 @@
    ========================================================= */
 
 // Change this name when you want to throw away all old saved copies.
-const CACHE_NAME = "study-tracker-v6";
+const CACHE_NAME = "study-tracker-v7";
 
 // The files the app needs. They are saved when the app is installed.
 const APP_FILES = [

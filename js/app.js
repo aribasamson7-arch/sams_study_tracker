@@ -204,10 +204,12 @@ function renderUnits() {
   data.units.forEach(function (unit) {
     rows += "<tr>" +
       "<td><strong>" + escapeHTML(unit.code) + "</strong></td>" +
-      "<td>" + escapeHTML(unit.name) + "</td>" +
+      // a unit with no name (e.g. from an uploaded timetable) gets a "Name missing" label
+      "<td>" + (hasRealName(unit) ? escapeHTML(unit.name) : '<span class="badge soon">Name missing · tap ✎</span>') + "</td>" +
       "<td>" + unit.credits + "</td>" +
       "<td>" + escapeHTML(unit.lecturer || "–") + "</td>" +
-      '<td><button class="icon-btn" title="Delete" onclick="deleteUnit(\'' + unit.id + '\')">✕</button></td>' +
+      '<td style="white-space:nowrap"><button class="icon-btn edit" title="Edit" onclick="startEditUnit(\'' + unit.id + '\')">✎</button>' +
+      '<button class="icon-btn" title="Delete" onclick="deleteUnit(\'' + unit.id + '\')">✕</button></td>' +
       "</tr>";
   });
   $("unitTable").innerHTML = rows;
@@ -220,24 +222,68 @@ function deleteUnit(id) {
   renderAll();
 }
 
+// --- Adding and editing units ---
+let editingUnitId = null;   // null = adding a new unit; an id = editing that unit
+
 function setupUnitForm() {
   $("unitForm").addEventListener("submit", function (event) {
     event.preventDefault(); // stop the page from reloading
-    data.units.push({
-      id: makeId(),
-      code: $("unitCode").value.trim().toUpperCase(),
+    const code = normalizeCode($("unitCode").value);
+    const details = {
+      code: code,
       name: $("unitName").value.trim(),
       credits: Number($("unitCredits").value),
-      lecturer: $("unitLecturer").value.trim(),
-      cat: null,
-      exam: null
-    });
+      lecturer: $("unitLecturer").value.trim()
+    };
+    // two units can't have the same code
+    const same = findUnitByCode(code);
+    if (same && same.id !== editingUnitId) {
+      alert("You already have a unit with the code " + same.code + ". Tap ✎ next to it to change it.");
+      return;
+    }
+    if (editingUnitId) {
+      const unit = data.units.find(function (u) { return u.id === editingUnitId; });
+      const oldCode = unit.code;
+      Object.assign(unit, details);                       // copy the new details into the unit
+      if (oldCode !== code) renameUnitCode(oldCode, code); // new code: update timetable and notes too
+      toast("Unit updated ✓");
+    } else {
+      details.id = makeId();
+      details.cat = null;
+      details.exam = null;
+      data.units.push(details);
+      toast("Unit added ✓");
+    }
     saveData();
-    this.reset();               // clear the form
-    $("unitCredits").value = 3;
+    stopEditUnit();
     renderAll();
-    toast("Unit added ✓");
   });
+  $("unitCancel").addEventListener("click", stopEditUnit);
+}
+
+// Put a unit's details into the form so you can change them
+function startEditUnit(id) {
+  const unit = data.units.find(function (u) { return u.id === id; });
+  editingUnitId = id;
+  $("unitCode").value = unit.code;
+  $("unitName").value = hasRealName(unit) ? unit.name : "";   // placeholder names start empty
+  $("unitCredits").value = unit.credits;
+  $("unitLecturer").value = unit.lecturer || "";
+  $("unitFormTitle").textContent = "Edit " + unit.code;
+  $("unitSubmit").textContent = "Save changes";
+  $("unitCancel").hidden = false;
+  $("unitForm").scrollIntoView({ behavior: "smooth", block: "center" });
+  $("unitName").focus();
+}
+
+// Go back to "add a new unit" mode and clear the form
+function stopEditUnit() {
+  editingUnitId = null;
+  $("unitForm").reset();
+  $("unitCredits").value = 3;
+  $("unitFormTitle").textContent = "Add a unit";
+  $("unitSubmit").textContent = "Add unit";
+  $("unitCancel").hidden = true;
 }
 
 
@@ -245,12 +291,40 @@ function setupUnitForm() {
    5. TASKS (assignments, CATs, exams...)
    --------------------------------------------------------- */
 
-// Returns a coloured label: "Overdue", "Due today", "In 3 days"...
+// The exact moment a task is due, as a Date.
+// Older tasks saved without a time count as due at the end of that day (23:59).
+function taskDeadline(task) {
+  return new Date(task.due + "T" + (task.time || "23:59") + ":00");
+}
+
+// Used to sort tasks: earliest day AND time first
+function taskSortKey(task) {
+  return task.due + " " + (task.time || "23:59");
+}
+
+// The day and time in words, e.g. "Thursday 11 Dec · 2:00 PM"
+function taskWhen(task) {
+  const day = new Date(task.due + "T00:00:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" });
+  return day + (task.time ? " · " + formatTime(task.time) : "");
+}
+
+// Minutes from now until the task is due (negative = already passed)
+function minutesUntilTask(task) {
+  return Math.round((taskDeadline(task) - new Date()) / 60000);
+}
+
+// Returns a coloured label: "Overdue", "In 2 h 15 min", "Tomorrow 8:00 AM", "In 3 days"...
 function dueBadge(task) {
   if (task.done) return '<span class="badge">Done</span>';
   const days = daysUntil(task.due);
-  if (days < 0) return '<span class="badge overdue">Overdue</span>';
-  if (days === 0) return '<span class="badge soon">Due today</span>';
+  const minsLeft = minutesUntilTask(task);
+  if (minsLeft < 0) return '<span class="badge overdue">Overdue</span>';
+  if (days === 0) {
+    if (!task.time) return '<span class="badge soon">Due today</span>';
+    const h = Math.floor(minsLeft / 60), mm = minsLeft % 60;
+    return '<span class="badge soon">In ' + (h ? h + " h " : "") + mm + " min</span>";
+  }
+  if (days === 1) return '<span class="badge soon">Tomorrow' + (task.time ? " " + formatTime(task.time) : "") + "</span>";
   if (days <= 3) return '<span class="badge soon">In ' + days + " day" + (days === 1 ? "" : "s") + "</span>";
   return '<span class="badge">In ' + days + " days</span>";
 }
@@ -261,7 +335,7 @@ function renderTasks() {
   // copy the list, hide completed ones (unless ticked), sort by due date
   const tasks = data.tasks
     .filter(function (t) { return showDone || !t.done; })
-    .sort(function (a, b) { return a.due.localeCompare(b.due); });
+    .sort(function (a, b) { return taskSortKey(a).localeCompare(taskSortKey(b)); });
 
   if (tasks.length === 0) {
     $("taskList").innerHTML = '<li class="empty">Nothing here. Nice work!</li>';
@@ -273,7 +347,7 @@ function renderTasks() {
     html += '<li class="' + (task.done ? "done" : "") + '">' +
       '<input type="checkbox" ' + (task.done ? "checked" : "") + ' onchange="toggleTask(\'' + task.id + '\')">' +
       '<div class="grow"><div class="title">' + escapeHTML(task.title) + "</div>" +
-      '<div class="meta">' + escapeHTML(unitCode(task.unitId)) + " · " + task.type + " · due " + task.due + "</div></div>" +
+      '<div class="meta">' + escapeHTML(unitCode(task.unitId)) + " · " + task.type + " · 📅 " + taskWhen(task) + "</div></div>" +
       dueBadge(task) +
       '<button class="icon-btn" title="Delete" onclick="deleteTask(\'' + task.id + '\')">✕</button>' +
       "</li>";
@@ -307,10 +381,12 @@ function setupTaskForm() {
       unitId: $("taskUnit").value,
       type: $("taskType").value,
       due: $("taskDue").value,
+      time: $("taskTime").value,     // e.g. "14:00"
       done: false
     });
     saveData();
     $("taskTitle").value = "";
+    $("taskTime").value = "";
     renderAll();
     toast("Task added ✓");
   });
@@ -653,7 +729,9 @@ function classHTML(c, status, showActions) {
     '<div class="class-time">' + formatTime(c.start) + " – " + formatTime(c.end) + "</div>" +
     "<strong>" + escapeHTML(c.unit) + "</strong>" +
     (status === "now" ? ' <span class="badge soon">Now</span>' : "") +
-    '<div class="meta">' + escapeHTML(unitName(c.unit)) + "</div>" +
+    '<div class="meta">' + (realUnitName(c.unit)
+      ? escapeHTML(realUnitName(c.unit))
+      : (showActions ? '<span class="missing">No unit name yet · tap ✎ to add it</span>' : "")) + "</div>" +
     '<span class="badge' + (c.room === "Online" ? " online" : "") + '">' + escapeHTML(c.room) + "</span>" +
     "</div>";
 }
@@ -681,16 +759,61 @@ function renderTimetable() {
   $("ttRestoreRow").hidden = data.preset !== "maseno";
 }
 
-// Fill the unit dropdown in the timetable form with your unit codes
+// Suggest your saved unit codes while you type in the timetable form
 function fillTimetableUnits() {
-  const select = $("ttUnit");
-  const previous = select.value;
-  let options = "";
-  data.units.forEach(function (u) {
-    options += '<option value="' + escapeHTML(u.code) + '">' + escapeHTML(u.code + " – " + u.name) + "</option>";
+  $("ttUnitList").innerHTML = data.units.map(function (u) {
+    return '<option value="' + escapeHTML(u.code) + '">' + escapeHTML(hasRealName(u) ? u.name : "") + "</option>";
+  }).join("");
+}
+
+// Units added from an uploaded timetable used to get a placeholder name. Those count as "no name".
+function hasRealName(unit) {
+  return !!(unit && unit.name && !/\(add the full name on the Units page\)$/.test(unit.name));
+}
+
+// A unit's real name from its code ("" if it has none yet)
+function realUnitName(code) {
+  const unit = findUnitByCode(code);
+  return hasRealName(unit) ? unit.name : "";
+}
+
+// Tidy a unit code: " ccs121 " -> "CCS 121"
+function normalizeCode(text) {
+  return String(text || "").toUpperCase().replace(/\s+/g, " ").trim().replace(/^([A-Z]+)\s*(\d)/, "$1 $2");
+}
+
+// Find a unit by its code ("CCS121", "ccs 121" and "CCS 121" all match)
+function findUnitByCode(code) {
+  const key = normalizeCode(code).replace(/\s/g, "");
+  return data.units.find(function (u) { return normalizeCode(u.code).replace(/\s/g, "") === key; });
+}
+
+// Get the unit with this code, or add it if it is new. A name you give replaces the old name.
+function ensureUnit(code, name) {
+  code = normalizeCode(code);
+  name = String(name || "").trim();
+  let unit = findUnitByCode(code);
+  if (unit) {
+    if (name && name !== unit.name) unit.name = name;   // a name you type replaces the old (or missing) one
+  } else {
+    unit = { id: makeId(), code: code, name: name, credits: 3, lecturer: "", cat: null, exam: null };
+    data.units.push(unit);
+  }
+  return unit;
+}
+
+// A unit got a new code: move its classes, attendance and saved notes to the new code.
+// (Tasks, study sessions and marks use the unit's id, so they follow automatically.)
+function renameUnitCode(oldCode, newCode) {
+  data.timetable.forEach(function (c) { if (c.unit === oldCode) c.unit = newCode; });
+  Object.keys(data.attendance || {}).forEach(function (key) {
+    if (data.attendance[key].unit === oldCode) data.attendance[key].unit = newCode;
   });
-  select.innerHTML = options;
-  if (previous) select.value = previous;
+  getAllNotes().then(function (notes) {
+    notes.forEach(function (n) {
+      if (n.unit === oldCode) { n.unit = newCode; putNote(n); }
+    });
+  }).catch(function () {});
 }
 
 // --- Adding, editing and deleting classes ---
@@ -705,14 +828,36 @@ function setupTimetableForm() {
       alert("The end time must be after the start time.");
       return;
     }
+    const code = normalizeCode($("ttUnit").value);
+    const name = $("ttUnitName").value.trim();
+    const wasEditing = editingClassId !== null;
+    let renamed = false;
+
+    // Editing + "change this unit's code everywhere" ticked: rename the whole unit
+    if (wasEditing && $("ttRenameAll").checked) {
+      const c = data.timetable.find(function (x) { return x.id === editingClassId; });
+      const oldUnit = findUnitByCode(c.unit);
+      if (oldUnit && normalizeCode(oldUnit.code) !== code) {
+        const other = findUnitByCode(code);
+        if (other && other !== oldUnit) {
+          alert("You already have a unit with the code " + other.code + ". Untick the box to move just this class to it.");
+          return;
+        }
+        const oldCode = oldUnit.code;
+        oldUnit.code = code;
+        renameUnitCode(oldCode, code);
+        renamed = true;
+      }
+    }
+
+    const unit = ensureUnit(code, name);   // adds the unit if the code is new, saves the name
     const details = {
       day: $("ttDay").value,
-      unit: $("ttUnit").value,
+      unit: unit.code,
       room: $("ttRoom").value.trim(),
       start: start,
       end: end
     };
-    const wasEditing = editingClassId !== null;
     if (editingClassId) {
       // update the class we are editing
       const c = data.timetable.find(function (x) { return x.id === editingClassId; });
@@ -724,11 +869,28 @@ function setupTimetableForm() {
     }
     saveData();
     stopEditClass();
+    showTtOption("add");
     renderAll();
-    toast(wasEditing ? "Class updated ✓" : "Class added ✓");
+    toast(renamed ? "Unit code changed everywhere ✓" : wasEditing ? "Class updated ✓" : "Class added ✓");
   });
 
-  $("ttCancel").addEventListener("click", stopEditClass);
+  // While you type a code you already have, fill in its name for you
+  $("ttUnit").addEventListener("input", function () {
+    const unit = findUnitByCode(this.value);
+    const nameBox = $("ttUnitName");
+    if (unit && (nameBox.value === "" || nameBox.dataset.auto === "yes")) {
+      nameBox.value = hasRealName(unit) ? unit.name : "";
+      nameBox.dataset.auto = "yes";
+    } else if (!unit && nameBox.dataset.auto === "yes") {
+      nameBox.value = "";
+    }
+  });
+  $("ttUnitName").addEventListener("input", function () { this.dataset.auto = "no"; });
+
+  $("ttCancel").addEventListener("click", function () {
+    stopEditClass();
+    showTtOption("add");
+  });
 
   $("ttRestore").addEventListener("click", function () {
     if (!confirm("Replace your timetable with the original Semester 1 timetable?")) return;
@@ -738,6 +900,39 @@ function setupTimetableForm() {
     renderAll();
     toast("Original timetable restored");
   });
+
+  // the three option buttons: Upload / Add / Edit
+  document.querySelectorAll(".tt-option").forEach(function (button) {
+    button.addEventListener("click", function () {
+      if (button.dataset.tt !== "edit") stopEditClass();
+      showTtOption(button.dataset.tt);
+    });
+  });
+
+  // download the timetable as a CSV file (opens in Excel), to edit and upload again
+  $("ttDownload").addEventListener("click", function () {
+    const file = new Blob([timetableCSV()], { type: "text/csv" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(file);
+    link.download = "my-timetable.csv";
+    link.click();
+  });
+}
+
+// Show the panel for one option: "upload", "add" or "edit"
+function showTtOption(which) {
+  document.querySelectorAll(".tt-option").forEach(function (b) {
+    b.classList.toggle("active", b.dataset.tt === which);
+  });
+  $("ttUploadPanel").hidden = which !== "upload";
+  // "Edit" shows the form only once you have tapped ✎ on a class
+  $("classForm").hidden = which === "upload" || (which === "edit" && editingClassId === null);
+  if (which === "edit" && editingClassId === null) {
+    $("weekGrid").scrollIntoView({ behavior: "smooth", block: "start" });
+    $("weekGrid").classList.add("edit-hint");            // the ✎ buttons pulse
+    setTimeout(function () { $("weekGrid").classList.remove("edit-hint"); }, 3500);
+    toast("Tap ✎ on the class you want to change");
+  }
 }
 
 // Put a class's details into the form so you can change them
@@ -746,12 +941,18 @@ function startEditClass(id) {
   editingClassId = id;
   $("ttDay").value = c.day;
   $("ttUnit").value = c.unit;
+  $("ttUnitName").value = realUnitName(c.unit);
+  $("ttUnitName").dataset.auto = "yes";
   $("ttRoom").value = c.room;
   $("ttStart").value = c.start;
   $("ttEnd").value = c.end;
+  $("ttRenameAll").checked = false;
+  $("ttRenameRow").hidden = false;
+  $("ttFormNote").textContent = "Change anything you like. The unit name is saved for this unit everywhere. A new code moves only this class, unless you tick the box.";
   $("ttSubmit").textContent = "Save changes";
   $("ttCancel").hidden = false;
-  $("formTitle").textContent = "Edit class";
+  $("formTitle").textContent = "Edit class: " + c.unit + " on " + c.day;
+  showTtOption("edit");
   $("classForm").scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
@@ -759,10 +960,25 @@ function startEditClass(id) {
 function stopEditClass() {
   editingClassId = null;
   $("classForm").reset();
+  $("ttUnitName").dataset.auto = "";
+  $("ttRenameRow").hidden = true;
+  $("ttFormNote").textContent = "A new unit code adds a new unit. The name you type is saved for that unit everywhere.";
   $("ttSubmit").textContent = "Add class";
   $("ttCancel").hidden = true;
   $("formTitle").textContent = "Add a class";
 }
+
+// Your timetable as a CSV file (opens in Excel), to edit and upload again
+function timetableCSV() {
+  const order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const q = function (v) { return '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"'; };
+  const lines = [["Day", "Unit code", "Unit name", "Start", "End", "Venue"].map(q).join(",")];
+  data.timetable.slice()
+    .sort(function (a, b) { return order.indexOf(a.day) - order.indexOf(b.day) || a.start.localeCompare(b.start); })
+    .forEach(function (c) { lines.push([c.day, c.unit, realUnitName(c.unit), c.start, c.end, c.room].map(q).join(",")); });
+  return "﻿" + lines.join("\r\n");    // ﻿ tells Excel the file is UTF-8
+}
+
 
 function deleteClass(id) {
   if (!confirm("Delete this class from your timetable?")) return;
@@ -827,14 +1043,14 @@ function renderDashboard() {
   $("statClass").textContent = avg === null ? "Average mark" : "Average · " + degreeClass(avg);
 
   // next 5 deadlines
-  const upcoming = pending.slice().sort(function (a, b) { return a.due.localeCompare(b.due); }).slice(0, 5);
+  const upcoming = pending.slice().sort(function (a, b) { return taskSortKey(a).localeCompare(taskSortKey(b)); }).slice(0, 5);
   if (upcoming.length === 0) {
     $("upcomingList").innerHTML = '<li class="empty">No pending tasks. Well done.</li>';
   } else {
     let html = "";
     upcoming.forEach(function (t) {
       html += '<li><div class="grow">' + escapeHTML(t.title) +
-        '<div class="meta">' + escapeHTML(unitCode(t.unitId)) + " · " + t.type + "</div></div>" + dueBadge(t) + "</li>";
+        '<div class="meta">' + escapeHTML(unitCode(t.unitId)) + " · " + t.type + " · " + taskWhen(t) + "</div></div>" + dueBadge(t) + "</li>";
     });
     $("upcomingList").innerHTML = html;
   }
@@ -1079,12 +1295,11 @@ function getAnswer(question) {
   if (q.includes("due") || q.includes("task") || q.includes("assignment") || /\bcats?\b/.test(q) || q.includes("deadline") || /\bexams?\b/.test(q)) {
     const pending = data.tasks
       .filter(function (t) { return !t.done; })
-      .sort(function (a, b) { return a.due.localeCompare(b.due); });
+      .sort(function (a, b) { return taskSortKey(a).localeCompare(taskSortKey(b)); });
     if (pending.length === 0) return { text: "Nothing is due. Add assignments and CATs in the Tasks page so I can remind you." };
     return { text: "You have " + pending.length + " pending:\n" + pending.slice(0, 5).map(function (t) {
-      const d = daysUntil(t.due);
-      const when = d < 0 ? "OVERDUE" : d === 0 ? "due today" : "due in " + d + " day" + (d === 1 ? "" : "s");
-      return "• " + t.title + " (" + unitCode(t.unitId) + ") " + when;
+      const when = minutesUntilTask(t) < 0 ? "OVERDUE (was " + taskWhen(t) + ")" : taskWhen(t);
+      return "• " + t.title + " (" + unitCode(t.unitId) + "): " + when;
     }).join("\n") };
   }
 
@@ -1816,6 +2031,11 @@ const NOTIFIED_KEY = "studyTrackerNotified";   // remembers which reminders were
 
 // Messages for "Male". Further down: sisMessages ("Female") and bossMessages ("Prefer not to say").
 const broMessages = {
+  // 1 hour before the exact time of a CAT / exam / assignment
+  taskHourBefore: [
+    "⏰ Bro {task} ({unit}) is at {time}. That's {mins} mins from now! Drop everything and GO 🏃‍♂️💨",
+    "Msee!! {task} for {unit} at {time} 😳 Only {mins} mins left. Pens, ID, brain. Let's GOOO 🔥"
+  ],
   // any class
   classSoon: [
     "Yo bro 😂 {unit} starts at {time} in {room}. That's {mins} mins! Get your lazy ass up and MOVE 🏃‍♂️💨",
@@ -1859,6 +2079,7 @@ const broMessages = {
 
 // Messages for "Female"
 const sisMessages = {
+  taskHourBefore: ["⏰ Sis {task} ({unit}) is at {time}. That's {mins} mins from now! Grab your bag and GO 🏃‍♀️💨"],
   classSoon: [
     "Sis 😂 {unit} starts at {time} in {room}. That's {mins} mins! Get up and MOVE 🏃‍♀️💨",
     "Sis wake the fuckin' up 😤 {unit} in {mins} mins ({time}, {room}). The lecturer isn't waiting for anyone!",
@@ -1882,6 +2103,7 @@ const sisMessages = {
 
 // Messages for "Prefer not to say"
 const bossMessages = {
+  taskHourBefore: ["⏰ {task} ({unit}) is at {time}, boss. {mins} mins to go. Time to move 🏃💨"],
   classSoon: [
     "Hey boss ⏰ {unit} starts at {time} in {room}. {mins} mins to go, let's move 🏃💨",
     "Champ! {unit} in {mins} mins ({time}, {room}). The lecturer isn't waiting for anyone 😤",
@@ -1995,18 +2217,34 @@ function checkReminders() {
   }
   data.tasks.filter(function (t) { return !t.done; }).forEach(function (t) {
     const days = daysUntil(t.due);
+    const minsLeft = minutesUntilTask(t);
     const isCat = /cat|exam/i.test(t.type);
+    const at = t.time ? " at " + formatTime(t.time) : "";   // " at 2:00 PM"
+
+    // a) one hour before the exact time
+    if (t.time && minsLeft > 0 && minsLeft <= 60) {
+      const hourKey = "task:" + t.id + ":hour";
+      if (!alreadySent(hourKey)) {
+        markSent(hourKey);
+        sendNotification(
+          "⏰ " + t.title + " in " + minsLeft + " min · " + formatTime(t.time),
+          fillIn(pick(myMessages().taskHourBefore), { task: t.title, unit: unitCode(t.unitId), time: formatTime(t.time), mins: minsLeft })
+        );
+      }
+    }
+
+    // b) the day before, the morning of, and once a day when overdue
     let list, when;
-    if (days === 0)      { list = isCat ? myMessages().catToday : myMessages().assignmentToday; when = "TODAY"; }
-    else if (days === 1) { list = isCat ? myMessages().catTomorrow : myMessages().assignmentTomorrow; when = "tomorrow"; }
-    else if (days < 0)   { list = myMessages().overdue; when = "OVERDUE"; }
+    if (minsLeft < 0)    { list = myMessages().overdue; when = "OVERDUE"; }
+    else if (days === 0) { list = isCat ? myMessages().catToday : myMessages().assignmentToday; when = "TODAY" + at; }
+    else if (days === 1) { list = isCat ? myMessages().catTomorrow : myMessages().assignmentTomorrow; when = "tomorrow" + at; }
     else return;          // more than a day away: no reminder yet
-    const key = "task:" + t.id + ":" + when + ":" + today;
+    const key = "task:" + t.id + ":" + when.split(" ")[0] + ":" + today;
     if (alreadySent(key)) return;
     markSent(key);
     sendNotification(
       (isCat ? "📝 " : "📚 ") + t.title + " · " + when,
-      fillIn(pick(list), { task: t.title, unit: unitCode(t.unitId) })
+      fillIn(pick(list), { task: t.title, unit: unitCode(t.unitId) }) + (at ? "\n📅 " + taskWhen(t) : "")
     );
   });
 }
@@ -2989,15 +3227,232 @@ function myUnitsForImport() {
   return importTarget === "signup" ? signupUnits : data.units;
 }
 
+/* --- Excel and CSV files ---
+   A spreadsheet already has its text in boxes, so it is read
+   directly (no OCR). Both layouts work: a LIST with columns
+   (Day, Unit code, Unit name, Start, End, Venue) or a GRID
+   (days down the side, time slots along the top). */
+// "Mon", "MONDAY", "monday" -> "Monday" ("" if it isn't a weekday)
+function parseDay(text) {
+  const m = String(text || "").trim().toLowerCase().match(/^(mon|tue|wed|thu|fri|sat)[a-z]*\.?$/);
+  if (!m) return "";
+  return { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" }[m[1]];
+}
+
+function pad2(n) { return String(n).padStart(2, "0"); }
+
+// "9", "9:00", "09.00", "0900", "9am", "3:00 PM", "15:00:00" -> "09:00" / "15:00"
+// Times from 1 to 6 with no AM/PM are taken as afternoon (1 = 1 PM), like on most timetables.
+function parseTime(text) {
+  const raw = String(text || "").trim().toLowerCase().replace(/\s+/g, "");
+  if (!raw) return "";
+  if (/^0?\.\d+$/.test(raw)) {                    // Excel saves 9:00 as 0.375 (part of a day)
+    const mins = Math.round(parseFloat(raw) * 1440);
+    return pad2(Math.floor(mins / 60)) + ":" + pad2(mins % 60);
+  }
+  const m = raw.match(/^(\d{1,2})(?:[:.h]?(\d{2}))?(?::\d{2})?(am|pm|a\.m\.|p\.m\.)?$/);
+  if (!m) return "";
+  let h = Number(m[1]);
+  const min = Number(m[2] || 0);
+  const ampm = m[3] ? m[3][0] : "";
+  if (ampm === "p" && h < 12) h += 12;
+  if (ampm === "a" && h === 12) h = 0;
+  if (!ampm && h >= 1 && h <= 6) h += 12;
+  if (h > 23 || min > 59) return "";
+  return pad2(h) + ":" + pad2(min);
+}
+
+// "8:00-11:00", "2 - 5pm", "0800 to 1000" -> { start: "08:00", end: "11:00" }
+function parseRange(text) {
+  const parts = String(text || "").split(/\s*(?:-|–|—|\bto\b)\s*/i);
+  if (parts.length !== 2) return null;
+  let start = parseTime(parts[0]);
+  const end = parseTime(parts[1]);
+  const suffix = (parts[1].match(/[ap]\.?m\.?\s*$/i) || [""])[0];
+  if (suffix && !/[ap]\.?m/i.test(parts[0])) {     // "2-5pm": the 2 is PM too
+    const withSuffix = parseTime(parts[0] + suffix);
+    if (withSuffix && withSuffix < end) start = withSuffix;
+  }
+  return start && end && end > start ? { start: start, end: end } : null;
+}
+
+// A unit code inside any text, e.g. "CCS 121 LAB 5" -> CCS 121
+const CODE_RE = /\b([A-Za-z]{2,4})\s?-?(\d{3}[A-Za-z]?)\b/;
+
+// Read a simple CSV file into rows of cells (handles "quoted, text")
+function parseCSV(text) {
+  text = text.replace(/^﻿/, "");
+  const firstLine = text.split(/\r?\n/)[0];
+  const counts = [",", ";", "\t"].map(function (d) { return firstLine.split(d).length; });
+  const delim = [",", ";", "\t"][counts.indexOf(Math.max.apply(null, counts))];
+  const rows = [];
+  let row = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === delim) { row.push(cell); cell = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+// Layout 1: a list with a header row (Day, Unit code, Unit name, Start, End, Venue)
+function readListLayout(rows) {
+  const found = [];
+  let skipped = 0;
+  const hi = rows.slice(0, 10).findIndex(function (r) { return r.some(function (c) { return /^day/i.test(c); }); });
+  if (hi === -1) return { found: found, skipped: 0 };
+  const col = {};
+  rows[hi].forEach(function (cell, i) {
+    const h = cell.toLowerCase();
+    if (col.day === undefined && /^day/.test(h)) col.day = i;
+    else if (col.name === undefined && /name|title|description/.test(h)) col.name = i;
+    else if (col.code === undefined && /code|unit|course|subject/.test(h)) col.code = i;
+    else if (col.start === undefined && /start|from|begin/.test(h)) col.start = i;
+    else if (col.end === undefined && /end|finish|until|^to$/.test(h)) col.end = i;
+    else if (col.time === undefined && /time|period|hour/.test(h)) col.time = i;
+    else if (col.room === undefined && /venue|room|hall|location|place|lab/.test(h)) col.room = i;
+  });
+  if (col.code === undefined && col.name === undefined) return { found: found, skipped: 0 };
+  let lastDay = "";
+  rows.slice(hi + 1).forEach(function (r) {
+    const day = parseDay(r[col.day]) || lastDay;     // merged day cells: only the first row has the day
+    if (parseDay(r[col.day])) lastDay = day;
+    const codeText = col.code !== undefined ? r[col.code] || "" : "";
+    let name = col.name !== undefined ? r[col.name] || "" : "";
+    const m = (codeText + " " + name).match(CODE_RE);
+    let start = col.start !== undefined ? parseTime(r[col.start]) : "";
+    let end = col.end !== undefined ? parseTime(r[col.end]) : "";
+    if ((!start || !end) && col.time !== undefined) {
+      const range = parseRange(r[col.time]);
+      if (range) { start = range.start; end = range.end; }
+    }
+    if (!day || !m || !start || !end || end <= start) { skipped++; return; }
+    if (!name && codeText) name = codeText.replace(m[0], "").replace(/^[\s\-–:]+/, "").trim();  // "CCS 121 - Intro..."
+    name = name.replace(m[0], "").replace(/^[\s\-–:]+/, "").trim();
+    found.push({ day: day, unit: normalizeCode(m[1] + " " + m[2]), name: name,
+      room: (col.room !== undefined && r[col.room]) || "TBA", start: start, end: end });
+  });
+  return { found: found, skipped: skipped };
+}
+
+// Layout 2: a grid. Time slots in one row, days in one column, a unit code in each box.
+function readGridLayout(rows) {
+  const found = [];
+  for (let hi = 0; hi < Math.min(rows.length, 10); hi++) {
+    const slots = [];
+    rows[hi].forEach(function (cell, i) {
+      const range = parseRange(cell);
+      if (range) slots.push({ i: i, start: range.start, end: range.end });
+    });
+    if (slots.length < 2) continue;
+    rows.slice(hi + 1).forEach(function (r) {
+      const dayCell = r.find(function (c) { return parseDay(c); });
+      if (!dayCell) return;
+      const day = parseDay(dayCell);
+      let current = null;
+      slots.forEach(function (s) {
+        const text = r[s.i] || "";
+        const m = text.match(CODE_RE);
+        if (!m) { current = null; return; }
+        const code = normalizeCode(m[1] + " " + m[2]);
+        // the same unit in the next time slot = one longer class
+        if (current && current.unit === code && current.end === s.start) { current.end = s.end; return; }
+        const room = text.replace(m[0], "").replace(/[()[\],\-–:\/]+/g, " ").replace(/\s+/g, " ").trim();
+        current = { day: day, unit: code, name: "", room: room || "TBA", start: s.start, end: s.end };
+        found.push(current);
+      });
+    });
+    if (found.length) break;
+  }
+  return { found: found, skipped: 0 };
+}
+
+// Try every layout (and the grid turned sideways) and keep the one that finds the most classes
+function readTimetableRows(rows) {
+  rows = rows.map(function (r) { return r.map(function (c) { return String(c == null ? "" : c).trim(); }); })
+             .filter(function (r) { return r.some(Boolean); });
+  const width = Math.max.apply(null, rows.map(function (r) { return r.length; }).concat([0]));
+  const sideways = [];
+  for (let c = 0; c < width; c++) sideways.push(rows.map(function (r) { return r[c] || ""; }));
+  const tries = [readListLayout(rows), readGridLayout(rows), readGridLayout(sideways)];
+  return tries.reduce(function (best, t) { return t.found.length > best.found.length ? t : best; });
+}
+
+// SheetJS reads Excel files. Like PDF.js, it is only loaded when you upload an Excel file.
+const XLSX_URL = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+function loadXlsx() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise(function (resolve, reject) {
+    const script = document.createElement("script");
+    script.src = XLSX_URL;
+    script.onload = function () { resolve(window.XLSX); };
+    script.onerror = function () { reject(new Error("no internet to load the Excel reader")); };
+    document.head.appendChild(script);
+  });
+}
+
+// Merged boxes in Excel (e.g. a 3-hour class) only keep the text in the first box: copy it to all of them
+function fillMerges(XLSX, sheet) {
+  (sheet["!merges"] || []).forEach(function (mg) {
+    const first = sheet[XLSX.utils.encode_cell(mg.s)];
+    if (!first) return;
+    for (let r = mg.s.r; r <= mg.e.r; r++) {
+      for (let c = mg.s.c; c <= mg.e.c; c++) {
+        const ref = XLSX.utils.encode_cell({ r: r, c: c });
+        const cell = sheet[ref];
+        if (!cell || cell.v === "" || cell.v == null) sheet[ref] = { t: first.t, v: first.v, w: first.w };
+      }
+    }
+  });
+}
+
+async function readTimetableFile(file) {
+  if (/\.xlsx?$/i.test(file.name)) {
+    const XLSX = await loadXlsx();
+    const book = XLSX.read(await file.arrayBuffer(), { type: "array" });
+    let best = { found: [], skipped: 0 };
+    book.SheetNames.forEach(function (name) {            // try every sheet in the file
+      const sheet = book.Sheets[name];
+      fillMerges(XLSX, sheet);
+      const result = readTimetableRows(XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" }));
+      if (result.found.length > best.found.length) best = result;
+    });
+    return best;
+  }
+  return readTimetableRows(parseCSV(await file.text()));
+}
+
+// Turn what the spreadsheet reader found into the same groups the PDF / photo reader makes
+async function readSpreadsheetTimetable(file) {
+  const result = await readTimetableFile(file);
+  const list = result.found.map(function (c) {
+    if (c.name) importNames[c.unit] = c.name;      // names from the file are offered in the review
+    return { day: c.day, unit: c.unit, known: !!findUnitByCode(c.unit), room: c.room, start: c.start, end: c.end, raw: c.unit };
+  });
+  return list.length ? { "My classes": list } : {};
+}
+
 async function readTimetable(source, showStatus) {
   const units = myUnitsForImport();
   let groups = {};
   if (typeof source === "string") {
     groups = readList(source.split(/\n+/), units);
+  } else if (/\.(xlsx|xls|csv)$/i.test(source.name)) {
+    showStatus("Reading the spreadsheet…");
+    groups = await readSpreadsheetTimetable(source);
   } else {
     const isPdf = source.type === "application/pdf" || /\.pdf$/i.test(source.name);
     const isImage = source.type.startsWith("image/");
-    if (!isPdf && !isImage) throw new Error("Please choose a PDF or a picture (photo / screenshot).");
+    if (!isPdf && !isImage) throw new Error("Please choose a PDF, a picture (photo / screenshot), or an Excel / CSV file.");
     showStatus(isPdf ? "Reading the PDF…" : "Getting the picture reader ready…");
     const pages = isPdf ? await readPdfPieces(source) : await readImagePieces(source, showStatus);
     if (pages.every(function (p) { return p.length === 0; })) throw new Error(isPdf ? "This PDF has no text in it (it is a scanned picture). Take a screenshot of it and upload that instead." : "No text found in the picture. Try a clearer, straight photo.");
@@ -3074,7 +3529,8 @@ function renderImportList() {
       '<input type="checkbox" class="import-tick" data-i="' + i + '"' + (ticked ? " checked" : "") + ' aria-label="Use this class">' +
       '<div class="import-fields">' +
         '<select data-f="day">' + dayOptions.map(function (d) { return "<option" + (d === c.day ? " selected" : "") + ">" + d + "</option>"; }).join("") + "</select>" +
-        '<input data-f="unit" value="' + escapeHTML(c.unit) + '" aria-label="Unit">' +
+        '<input data-f="unit" value="' + escapeHTML(c.unit) + '" aria-label="Unit code">' +
+        '<input data-f="name" value="' + escapeHTML(importNames[c.unit] || reviewUnitName(c.unit)) + '" placeholder="Unit name" aria-label="Unit name">' +
         '<input data-f="room" value="' + escapeHTML(c.room) + '" placeholder="Venue" aria-label="Venue">' +
         '<input type="time" data-f="start" value="' + c.start + '" aria-label="Start">' +
         '<input type="time" data-f="end" value="' + c.end + '" aria-label="End">' +
@@ -3087,6 +3543,14 @@ function renderImportList() {
     (Object.keys(importResult).length > 1 ? " for this group. Pick your group below if it's not the right one." : ".");
 }
 
+// The name we already know for a unit code (your units first, then the Maseno list)
+function reviewUnitName(code) {
+  const mine = myUnitsForImport().find(function (u) { return normalizeCode(u.code) === normalizeCode(code); });
+  if (hasRealName(mine)) return mine.name;
+  const known = masenoUnits().find(function (u) { return u.code === normalizeCode(code); });
+  return known ? known.name : "";
+}
+
 function updateImportCount() {
   const n = document.querySelectorAll(".import-tick:checked").length;
   $("importSave").textContent = "Add " + n + " class" + (n === 1 ? "" : "es");
@@ -3096,23 +3560,30 @@ function updateImportCount() {
 // Save the ticked classes (and any new units) to the account or to the sign-up lists
 function saveImport() {
   const chosen = [];
+  const typedNames = {};
   document.querySelectorAll(".import-row").forEach(function (row) {
     if (!row.querySelector(".import-tick").checked) return;
     const get = function (f) { return row.querySelector('[data-f="' + f + '"]').value.trim(); };
-    const c = { id: makeId(), day: get("day"), unit: get("unit").toUpperCase(), room: get("room") || "-", start: get("start"), end: get("end") };
+    const c = { id: makeId(), day: get("day"), unit: normalizeCode(get("unit")), room: get("room") || "-", start: get("start"), end: get("end") };
+    if (get("name")) typedNames[c.unit] = get("name");   // the unit name typed in the review
     if (c.unit && c.start && c.end && c.end > c.start) chosen.push(c);
   });
   const units = myUnitsForImport();
   const knownNames = masenoUnits();   // if it's a Maseno CS unit, we already know its full name
   let newUnits = 0;
   chosen.forEach(function (c) {
-    if (!units.some(function (u) { return u.code.toUpperCase() === c.unit; })) {
-      const known = knownNames.find(function (u) { return u.code === c.unit; });
-      const sharedName = importNames[c.unit];
-      units.push(sharedName ? { id: makeId(), code: c.unit, name: sharedName, credits: 3, lecturer: "", cat: null, exam: null }
-        : known || { id: makeId(), code: c.unit, name: c.unit + " (add the full name on the Units page)", credits: 3, lecturer: "", cat: null, exam: null });
-      newUnits++;
+    const typed = typedNames[c.unit];
+    const mine = units.find(function (u) { return normalizeCode(u.code) === c.unit; });
+    if (mine) {
+      c.unit = mine.code;
+      if (typed) mine.name = typed;               // a name typed in the review replaces the old (or missing) one
+      return;
     }
+    const known = knownNames.find(function (u) { return u.code === c.unit; });
+    const name = typed || importNames[c.unit] || (known ? known.name : "");
+    // no name yet? it is saved empty and shows "Name missing" so you can add it later
+    units.push(known && !typed ? known : { id: makeId(), code: c.unit, name: name, credits: 3, lecturer: "", cat: null, exam: null });
+    newUnits++;
   });
   if (importTarget === "signup") {
     chosen.forEach(function (c) { signupClasses.push(c); });
@@ -3740,7 +4211,7 @@ function renderGoals() {
 function upcomingExams() {
   if (!data || !data.tasks) return [];
   return data.tasks.filter(function (t) { return !t.done && /exam|cat/i.test(t.type) && daysUntil(t.due) >= 0; })
-    .sort(function (a, b) { return a.due.localeCompare(b.due); });
+    .sort(function (a, b) { return taskSortKey(a).localeCompare(taskSortKey(b)); });
 }
 function examLabel(t) {
   return t.unitId ? unitCode(t.unitId) : t.title;
@@ -3994,7 +4465,8 @@ function calendarFile(weeks) {
   upcomingExams().forEach(function (t) {
     const date = t.due.replace(/-/g, "");
     lines.push("BEGIN:VEVENT", "UID:" + t.id + "@study-tracker", "DTSTAMP:" + stamp,
-      "DTSTART;VALUE=DATE:" + date, "SUMMARY:" + clean("📝 " + t.type + ": " + t.title + " (" + unitCode(t.unitId) + ")"),
+      t.time ? "DTSTART:" + date + "T" + t.time.replace(":", "") + "00" : "DTSTART;VALUE=DATE:" + date,
+      t.time ? "DURATION:PT2H" : "X-ALL-DAY:TRUE", "SUMMARY:" + clean("📝 " + t.type + ": " + t.title + " (" + unitCode(t.unitId) + ")"),
       "BEGIN:VALARM", "TRIGGER:-P1D", "ACTION:DISPLAY", "DESCRIPTION:" + clean(t.title + " tomorrow"), "END:VALARM",
       "END:VEVENT");
   });
@@ -4203,7 +4675,7 @@ function pushPayload(subscription) {
       return { day: c.day, start: c.start, end: c.end, unit: c.unit, name: unitName(c.unit), room: c.room };
     }),
     tasks: data.tasks.filter(function (t) { return !t.done && daysUntil(t.due) >= 0 && daysUntil(t.due) <= 60; }).map(function (t) {
-      return { title: t.title, type: t.type, due: t.due, unit: unitCode(t.unitId) };
+      return { title: t.title, type: t.type, due: t.due, time: t.time || "", unit: unitCode(t.unitId) };
     })
   };
 }

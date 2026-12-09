@@ -1116,7 +1116,7 @@ html[data-theme="dark"] .unit-card .count { color: #a5b4fc; }
 .import-list { list-style: none; max-height: 52vh; overflow-y: auto; margin: 6px 0 10px; border-top: 1px solid var(--line); }
 .import-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .import-row input[type="checkbox"] { flex: none; width: 20px; height: 20px; accent-color: var(--primary); }
-.import-fields { flex: 1; min-width: 0; display: grid; grid-template-columns: 1.1fr 1fr 1fr 0.9fr 0.9fr; gap: 6px; }
+.import-fields { flex: 1; min-width: 0; display: grid; grid-template-columns: 1.1fr 0.9fr 1.5fr 1fr 0.9fr 0.9fr; gap: 6px; }
 .import-fields input, .import-fields select { padding: 7px 8px; font-size: 0.85rem; min-width: 0; }
 .import-raw { flex: none; width: 92px; font-size: 0.72rem; color: var(--muted); text-align: right; }
 .import-row:has(.import-tick:not(:checked)) .import-fields { opacity: 0.45; }
@@ -1144,6 +1144,7 @@ html[data-theme="dark"] .unit-card .count { color: #a5b4fc; }
   .import-row { align-items: flex-start; }
   .import-fields { grid-template-columns: 1fr 1fr 1fr; }
   .import-fields [data-f="day"] { grid-column: span 1; }
+  .import-fields [data-f="name"] { grid-column: span 2; }
   .import-raw { display: none; }
   .import-actions { width: 100%; }
   .import-actions > * { flex: 1; text-align: center; }
@@ -1282,3 +1283,28 @@ html[data-theme="dark"] .unit-card .count { color: #a5b4fc; }
 .hero .next-card { margin-top: 16px; }
 .hero .next-exam { margin-bottom: 0; }
 .remind-mode { font-weight: 500; color: var(--muted); }
+
+/* =========================================================
+   TIMETABLE: the three options, upload panel and preview
+   ========================================================= */
+.tt-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+.tile.tt-option { min-height: auto; animation: none; }
+.tt-option.active { border-color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+#classForm[hidden], #ttUploadPanel[hidden], .check-field[hidden] { display: none; }
+.form-note { width: 100%; margin: 0 !important; }
+.check-field { width: 100%; display: flex; align-items: center; gap: 8px; font-size: 0.88rem; color: var(--text); }
+.check-field input { flex: none; width: 18px; height: 18px; accent-color: var(--primary); }
+.missing { color: var(--warning); font-style: italic; }
+.edit-hint .icon-btn.edit { color: #7c3aed; animation: pulse 0.8s ease 4; }
+@keyframes pulse { 50% { transform: scale(1.5); } }
+@media (max-width: 760px) {
+  .tt-options { grid-template-columns: 1fr; gap: 8px; }
+  .tile.tt-option { min-height: auto; flex-direction: row; align-items: center; gap: 12px; padding: 12px 14px; }
+  .tile.tt-option .tile-icon { margin-bottom: 0; flex: none; }
+  .tt-option .tile-info { display: none; }
+}
+
+#ttUploadPanel .import-actions { flex-wrap: wrap; }
+#ttUploadPanel .import-actions > * { flex: 1 1 140px; white-space: nowrap; text-align: center; }
+/* the "Classes found" window is wider now that each row also has a unit name */
+#importModal .modal-card { max-width: 900px; }

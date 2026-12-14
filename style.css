@@ -37,7 +37,7 @@
 /* Light mode is the default. */
 :root { color-scheme: light; }
 
-/* DARK MODE: when your phone is in dark mode (or you choose Dark with the theme button), JavaScript adds
+/* DARK MODE: when you press the moon button, JavaScript adds
    data-theme="dark" to the <html> tag and these colours replace the light ones. */
 html[data-theme="dark"] {
   color-scheme: dark;
@@ -146,7 +146,15 @@ body {
 .nav-link .chip { margin-left: auto; }
 
 /* ---------- Sidebar: profile at the bottom ---------- */
-.profile { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 8px; }
+.profile {
+  margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 8px;
+  width: 100%; border: none; border-radius: 10px; background: none; color: var(--text);
+  font-family: var(--font); text-align: left; cursor: pointer;
+}
+.profile:hover { background: var(--active); }
+.profile-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.profile-name, .profile-sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.profile-gear { font-size: 0.9rem; opacity: 0.6; }
 .avatar {
   width: 36px; height: 36px; border-radius: 8px; flex: none;
   background: var(--primary); color: var(--primary-text);
@@ -226,7 +234,7 @@ code { font-size: 0.85em; background: var(--soft); padding: 1px 6px; border-radi
 
 /* ---------- Forms & buttons ---------- */
 .form { display: flex; flex-wrap: wrap; gap: 10px; }
-input, select, textarea {
+input, select {
   flex: 1 1 160px;
   padding: 10px 14px;
   border: 1px solid var(--line);
@@ -236,7 +244,7 @@ input, select, textarea {
   font-family: var(--font);
   font-size: 0.95rem;
 }
-input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+input:focus, select:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
 /* Never let a box be wider than the screen. A dropdown is normally as wide as its
    longest option (e.g. "CCS 115 – Introduction to Networks and Internet Technologies"). */
 input, select { max-width: 100%; min-width: 0; }
@@ -606,7 +614,7 @@ body.locked .chat-toggle, body.locked .chat-panel { display: none; }
 
 .tiles {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);   /* 5 columns: 10 tiles make 2 neat rows */
+  grid-template-columns: repeat(3, 1fr);   /* 3 columns: 9 tiles make a neat 3 x 3 grid */
   gap: 16px;
 }
 .tile {
@@ -871,7 +879,6 @@ html[data-theme="dark"] .unit-card .count { color: #a5b4fc; }
 @media (max-width: 1100px) {
   .week { grid-template-columns: repeat(3, 1fr); }
   .stats { grid-template-columns: 1fr 1fr; }
-  .tiles { grid-template-columns: 1fr 1fr; }   /* 10 tiles = 5 rows */
 }
 
 /* ---------- Phones: slim top bar + app-style menu bar at the BOTTOM ---------- */
@@ -895,7 +902,10 @@ html[data-theme="dark"] .unit-card .count { color: #a5b4fc; }
   }
   .brand { padding: 0; }
   .brand-name { font-size: 1.15rem; }
-  .profile { display: none; }
+  .profile { margin: 0; width: auto; padding: 0; flex: none; }   /* phones: just the round avatar */
+  .profile-text, .profile-gear { display: none; }
+  .profile .avatar { width: 40px; height: 40px; border-radius: 50%; }
+  .sidebar .theme-btn { margin-left: auto !important; }
   .hide-phone { display: none; }
 
   /* Theme button: just a round icon on phones */
@@ -963,7 +973,8 @@ html[data-theme="dark"] .unit-card .count { color: #a5b4fc; }
   .hero-title { font-size: 2rem; }
   .tiles { grid-template-columns: 1fr 1fr; gap: 12px; }
   .tile { min-height: 130px; padding: 16px; }
-  #logoutTile { min-height: auto; padding: 12px 16px; }   /* stays a slim bar under the 10 tiles */
+  #logoutTile { grid-column: auto; min-height: 130px; flex-direction: column; align-items: flex-start; gap: 6px; }   /* a normal tile on phones: 10 tiles = 5 rows */
+  #logoutTile .tile-icon { margin-bottom: 6px; }
   .unit-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
   .unit-grid.small { grid-template-columns: 1fr 1fr; }
   .unit-card { padding: 12px; }
@@ -986,147 +997,95 @@ html[data-theme="dark"] .unit-card .count { color: #a5b4fc; }
   .login-card { padding: 26px 20px 20px; }
 }
 
-/* =========================================================
-   TIMETABLE: the three options, upload panel and preview
-   ========================================================= */
-.tt-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
-.tile.tt-option { min-height: auto; animation: none; }
-.tt-option.active { border-color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
-#classForm[hidden], #ttUploadPanel[hidden], .check-field[hidden] { display: none; }
-.form-note { width: 100%; margin: 0 !important; }
-.check-field { width: 100%; display: flex; align-items: center; gap: 8px; font-size: 0.88rem; color: var(--text); }
-.check-field input { flex: none; width: 18px; height: 18px; accent-color: var(--primary); }
-.tt-help { margin: 0 0 4px 18px; color: var(--muted); font-size: 0.88rem; }
-.tt-download { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
-.tt-preview { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 16px; }
-.tt-preview .scroll { overflow-x: auto; max-height: 340px; overflow-y: auto; margin: 10px 0; }
-.tt-preview .table td, .tt-preview .table th { padding: 8px; white-space: nowrap; }
-.tt-preview .modal-buttons { justify-content: flex-start; flex-wrap: wrap; }
-.tt-warn { color: var(--warning); background: var(--warning-bg); border-radius: 10px; padding: 8px 12px; font-size: 0.88rem; margin-top: 8px; }
-.missing { color: var(--warning); font-style: italic; }
-.edit-hint .icon-btn.edit { color: #7c3aed; animation: pulse 0.8s ease 4; }
-@keyframes pulse { 50% { transform: scale(1.5); } }
-@media (max-width: 760px) {
-  .tt-options { grid-template-columns: 1fr; gap: 8px; }
-  .tile.tt-option { min-height: auto; flex-direction: row; align-items: center; gap: 12px; padding: 12px 14px; }
-  .tile.tt-option .tile-icon { margin-bottom: 0; flex: none; }
-  .tt-option .tile-info { display: none; }
-}
-
 @keyframes bounce { 0% { transform: scale(0.8); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
 
 /* =========================================================
-   EXAMS PAGE (NEW): next exam, simple exam timetable, revision
+   FINGERPRINT LOGIN
    ========================================================= */
-:root { --exam: #dc2626; --exam-bg: #fdecec; }
-html[data-theme="dark"] { --exam: #f87171; --exam-bg: #3a1714; }
-
-textarea { width: 100%; resize: vertical; line-height: 1.5; }
-#exUploadPanel[hidden], #exPastePanel[hidden], #examForm[hidden] { display: none; }
-
-/* The "next exam" card with the big countdown */
-.exam-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; border-left: 5px solid var(--exam); }
-.exam-next .label { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--exam); }
-.exam-next .big { font-size: 1.5rem; font-weight: 700; color: var(--heading); line-height: 1.25; margin: 2px 0 4px; }
-.exam-next .meta { color: var(--muted); font-size: 0.9rem; }
-.exam-count { text-align: right; }
-.exam-count { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.exam-count .sub { font-size: 0.8rem; color: var(--muted); }
-.exam-progress { width: 100%; }
-.exam-progress .bar-track { height: 6px; }
-.exam-progress .bar-fill { background: var(--exam); }
-
-/* The simple exam timetable: one block per day */
-.exam-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
-.exam-head h3 { margin-bottom: 0; }
-.exam-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.exam-day { margin-bottom: 18px; }
-.exam-day:last-child { margin-bottom: 0; }
-.exam-date { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; color: var(--heading); padding-bottom: 6px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
-.exam-item { display: flex; align-items: center; gap: 14px; padding: 12px 14px; margin-bottom: 8px; border-radius: 12px; background: var(--soft); border-left: 4px solid var(--exam); }
-.exam-item.now { background: var(--card); outline: 1.5px solid var(--exam); }
-.exam-item.done { opacity: 0.5; border-left-color: var(--line); }
-.exam-item.fix { border-left-color: var(--warning); }
-.exam-time { width: 92px; flex: none; font-weight: 700; font-size: 0.95rem; color: var(--text); font-variant-numeric: tabular-nums; }
-.exam-time span { display: block; font-weight: 500; font-size: 0.8rem; color: var(--muted); }
-.exam-item .grow { flex: 1; min-width: 0; }
-.exam-item .meta { font-size: 0.82rem; color: var(--muted); }
-.exam-item .row-actions { display: flex; flex: none; }
-.badge.exam { background: var(--exam-bg); color: var(--exam); }
-.exam-empty { text-align: center; padding: 18px 8px; color: var(--muted); }
-.exam-empty .big-icon { font-size: 2.2rem; display: block; margin-bottom: 6px; }
-
-/* Revision plan */
-.plan-note { margin-top: 10px; }
-.rev-title { margin-top: 22px; }
-.rev-filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 16px; }
-.rev-filters .link-btn { margin-top: 0; }
-.rev-day { font-size: 0.8rem; font-weight: 700; color: var(--heading); text-transform: uppercase; letter-spacing: 0.04em; padding: 14px 0 2px; border-bottom: none !important; }
-.list li.rev-day { padding: 14px 0 2px; }
-.list li.past { opacity: 0.55; }
-
-/* Preview table: rows you untick are faded */
-.tt-preview tr.off td { opacity: 0.4; }
-.tt-preview td input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--primary); }
-
-@media (max-width: 760px) {
-  .exam-next .big { font-size: 1.25rem; }
-  .exam-count { text-align: left; }
-  .exam-item { gap: 10px; padding: 10px; }
-  .exam-time { width: 66px; font-size: 0.85rem; }
+.finger-box { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 14px; }
+.finger-box[hidden] { display: none; }
+.or-line { display: flex; align-items: center; gap: 10px; width: 100%; color: var(--muted); font-size: 0.8rem; }
+.or-line::before, .or-line::after { content: ""; flex: 1; height: 1px; background: var(--line); }   /* ---- or ---- */
+.finger-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 20px;
+  border: none;
+  background: none;
+  color: var(--heading);
+  font-family: var(--font);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
 }
-
-/* The three option buttons on the Exams page look like the Timetable ones */
-.tile.ex-option { min-height: auto; animation: none; }
-.ex-option.active { border-color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
-@media (max-width: 760px) {
-  .tile.ex-option { flex-direction: row; align-items: center; gap: 12px; padding: 12px 14px; }
-  .tile.ex-option .tile-icon { margin-bottom: 0; flex: none; }
-  .ex-option .tile-info { display: none; }
+/* the round fingerprint icon gently pulses */
+.finger-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  font-size: 2rem;
+  background: var(--active);
+  border: 2px solid var(--chip);
+  animation: glow 2.4s ease-in-out infinite;
+  transition: transform 0.2s ease, background 0.2s ease;
 }
+.finger-btn:hover .finger-icon { transform: scale(1.06); }
+.finger-btn.scanning .finger-icon { animation: pulse 0.9s ease-in-out infinite; }   /* waiting for your finger */
+.finger-btn.success .finger-icon { background: var(--chip); animation: popIn 0.3s ease; }
+@keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
 
-/* Phones: 7 buttons in the bottom bar (Exams added), so make each one a bit narrower */
-@media (max-width: 760px) {
-  .nav { padding-left: 2px; padding-right: 2px; }
-  .nav-btn { padding: 4px 0; font-size: 0.66rem; min-width: 0; }
-  .nav-btn .icon { width: 42px; padding: 4px 10px; }
-}
+.finger-on-btn { background: #4f46e5; color: #ffffff; animation: none; }
+.finger-on-btn[hidden] { display: none; }
 
 /* =========================================================
-   EXAM COUNTDOWN (NEW): Home, Dashboard and Exams page
+   MANY USERS: sign up steps, profile window
    ========================================================= */
-.exam-banner {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 20px;
-  width: 100%; margin: 0 0 22px; padding: 16px 20px;
-  border: 1px solid var(--line); border-left: 5px solid var(--exam); border-radius: var(--radius);
-  background: linear-gradient(120deg, var(--exam-bg), var(--card) 65%);
-  color: var(--text); font-family: var(--font); text-align: left; cursor: pointer; box-shadow: var(--shadow);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+[hidden] { display: none !important; }   /* anything with the "hidden" attribute is always hidden */
+
+.login-card.wide { max-width: 520px; }
+.signup-link { width: 100%; margin-top: 12px; }
+
+/* the 4 little bars at the top of sign up */
+.steps { display: flex; gap: 6px; margin-bottom: 6px; }
+.steps span { flex: 1; height: 5px; border-radius: 999px; background: var(--line); transition: background 0.3s ease; }
+.steps span.done { background: var(--heading); }
+.step-label { font-size: 0.78rem; color: var(--muted); text-align: left; margin-bottom: 10px; }
+
+.signup-step { display: flex; flex-direction: column; gap: 10px; text-align: left; animation: fadeUp 0.3s ease; }
+.signup-title { font-size: 1.25rem; margin-bottom: 2px; }
+.signup-step label, .profile-form label {
+  display: block;
+  font-size: 0.82rem; font-weight: 600; color: var(--text); text-align: left;
 }
-.exam-banner[hidden] { display: none; }
-.exam-banner:hover { transform: translateY(-2px); box-shadow: 0 10px 24px color-mix(in srgb, var(--exam) 18%, transparent); }
-.exam-banner:focus-visible { outline: 3px solid var(--exam); outline-offset: 2px; }
-.eb-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.eb-label { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--exam); }
-.eb-unit { font-size: 1.15rem; font-weight: 700; color: var(--heading); }
-.eb-meta { font-size: 0.85rem; color: var(--muted); }
+.signup-step label input, .signup-step label select,
+.profile-form label input, .profile-form label select { display: block; width: 100%; margin-top: 4px; font-weight: 400; }
+.optional { font-weight: 400; color: var(--muted); }
+.two-cols { display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; }
+.signup-step .hint { margin: 0; }
 
-/* the 4 boxes: days, hours, mins, secs */
-.cd { display: flex; gap: 8px; }
-.cd-box { display: flex; flex-direction: column; align-items: center; min-width: 60px; padding: 8px 6px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
-.cd-num { font-size: 1.6rem; font-weight: 700; line-height: 1.1; color: var(--exam); font-variant-numeric: tabular-nums; }
-.cd-unit { font-size: 0.66rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
-
-@media (max-width: 760px) {
-  .exam-banner { padding: 14px; margin-bottom: 18px; }
-  .eb-unit { font-size: 1rem; }
-  .cd { width: 100%; gap: 6px; }
-  .cd-box { flex: 1; min-width: 0; }
-  .cd-num { font-size: 1.35rem; }
-  .exam-count { align-items: stretch; width: 100%; }
+/* the one-tap Maseno preset */
+.preset-card {
+  display: flex; flex-direction: column; gap: 2px; padding: 14px 16px;
+  text-align: left; font-family: var(--font); color: var(--text);
+  background: var(--active); border: 2px dashed var(--chip); border-radius: 14px; cursor: pointer;
 }
+.preset-card span { font-size: 0.8rem; color: var(--muted); }
+.preset-card:hover { border-color: var(--heading); }
+.preset-card.picked { border-style: solid; border-color: var(--heading); }
+.preset-card.picked strong::after { content: "  ✓ added"; color: var(--success); }
 
-/* the "countdown in my notifications" switch under the next-exam card */
-.exam-notify { margin: -8px 0 20px; padding: 10px 14px; border-radius: 12px; background: var(--soft); align-items: flex-start; line-height: 1.4; cursor: pointer; }
-.exam-notify input { margin-top: 2px; }
-.exam-notify .hint { display: inline; margin: 0; color: var(--warning); }
+/* small "add" forms and lists inside sign up */
+.mini-form { display: flex; flex-wrap: wrap; gap: 6px; }
+.mini-form input, .mini-form select { flex: 1 1 110px; padding: 8px 10px; font-size: 0.88rem; }
+.mini-list { max-height: 190px; overflow-y: auto; }
+.mini-list li { padding: 7px 0; font-size: 0.88rem; }
+
+.signup-nav { display: flex; justify-content: space-between; gap: 10px; margin-top: 8px; }
+
+/* the profile window */
+.profile-form { display: flex; flex-direction: column; gap: 10px; }
+.profile-form .hint { margin: 0; }

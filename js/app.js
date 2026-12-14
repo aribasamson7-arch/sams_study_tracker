@@ -23,6 +23,7 @@
     13. Install as an app (PWA)
     14. Reminders (phone notifications, bro-code style 😂)
     15. Notes (lecture notes saved by unit + reader)
+   15b. Exams (exam timetable + revision plan)  NEW
     16. Start the app
     17. Fingerprint login
     18. Upload a timetable (the app reads PDFs and photos)
@@ -55,7 +56,7 @@ function userKey(base) {
 
 // A brand-new, empty tracker
 function emptyData() {
-  return { units: [], tasks: [], sessions: [], timetable: [] };
+  return { units: [], tasks: [], sessions: [], timetable: [], exams: [], revision: [] };
 }
 
 // Ready-made units for Maseno BSc Computer Science, Year 1 (New Syllabus), Semester 1, 2026/2027.
@@ -82,6 +83,9 @@ function loadData() {
     if (saved) {
       const loaded = JSON.parse(saved);
       if (!loaded.timetable) loaded.timetable = [];
+      // ... and no exams or revision plan yet
+      if (!loaded.exams) loaded.exams = [];
+      if (!loaded.revision) loaded.revision = [];
       return loaded;
     }
   } catch (error) {
@@ -809,6 +813,8 @@ function renameUnitCode(oldCode, newCode) {
   Object.keys(data.attendance || {}).forEach(function (key) {
     if (data.attendance[key].unit === oldCode) data.attendance[key].unit = newCode;
   });
+  data.exams.forEach(function (e) { if (e.unit === oldCode) e.unit = newCode; });
+  data.revision.forEach(function (r) { if (r.unit === oldCode) r.unit = newCode; });
   getAllNotes().then(function (notes) {
     notes.forEach(function (n) {
       if (n.unit === oldCode) { n.unit = newCode; putNote(n); }
@@ -1117,6 +1123,12 @@ function renderHome() {
 
   // Grades: the average
   const avg = calculateAverage();
+  // Exams: the next exam, or how to start
+  const nextExam = sortedExams().filter(examComplete).find(function (e) { return examEndTime(e) > new Date(); });
+  $("tileExams").textContent = nextExam
+    ? "Next: " + nextExam.unit + " · " + (daysUntil(nextExam.date) === 0 ? "today" : examShortDate(nextExam.date)) + " " + formatTime(nextExam.start)
+    : data.exams.length ? "All exams done 🎉" : "Upload your exam timetable";
+
   $("tileGrades").textContent = avg === null ? "Add your marks" : "Average " + avg.toFixed(0) + "% (" + letterGrade(avg) + ")";
 }
 
@@ -1158,6 +1170,8 @@ function setupBackup() {
         const imported = JSON.parse(reader.result);
         if (!imported.units || !imported.tasks || !imported.sessions) throw new Error("wrong file");
         if (!imported.timetable) imported.timetable = [];
+        if (!imported.exams) imported.exams = [];
+        if (!imported.revision) imported.revision = [];
         data = imported;
         saveData();
         renderAll();
@@ -1259,12 +1273,30 @@ function getAnswer(question) {
     text += lessons.length
       ? "\nClasses:\n" + lessons.map(function (c) { return "• " + c.day + ", " + formatTime(c.start) + " - " + formatTime(c.end) + " in " + c.room; }).join("\n")
       : "\nNo classes for this unit in your timetable.";
+    const unitExam = (data.exams || []).find(function (e) { return e.unit === unit.code && examComplete(e); });
+    if (unitExam) text += "\nExam: " + longDate(unitExam.date) + " at " + formatTime(unitExam.start) + (unitExam.venue ? " in " + unitExam.venue : "");
     if (unit.cat !== null && unit.exam !== null) text += "\nYour mark: " + (unit.cat + unit.exam) + " (" + letterGrade(unit.cat + unit.exam) + ")";
     return { text: text };
   }
 
   if (/^(hi|hello|hey|niaje|sasa|mambo)\b/.test(q)) {
-    return { text: "Hi! 👋 I can tell you your next class, what's due, your average, your hours studied, or info about a unit (try \"CCS 121\")." };
+    return { text: "Hi! 👋 I can tell you your next class, your next exam, what's due, your average, your hours studied, or info about a unit (try \"CCS 121\")." };
+  }
+
+  // NEW: questions about exams and revision
+  if (/\bexams?\b|revis|paper/.test(q)) {
+    const exams = sortedExams().filter(examComplete);
+    if (exams.length === 0) return { text: "You haven't saved your exam timetable yet. Open the Exams page 📝 and upload it: I'll pick out your units." };
+    const coming = exams.filter(function (e) { return examEndTime(e) > new Date(); });
+    if (coming.length === 0) return { text: "You've finished all your exams 🎉 Rest well!" };
+    const next = coming[0];
+    const mins = Math.round((examStartTime(next) - new Date()) / 60000);
+    let text = "Your next exam is " + next.unit + " (" + (unitName(next.unit) || "") + ")\n📅 " + longDate(next.date) + " at " + formatTime(next.start) +
+      (next.venue ? " in " + next.venue : "") + (mins > 0 ? "\n⏳ In " + countdown(mins) : "\nIt's happening now. Good luck! 🍀");
+    if (coming.length > 1) text += "\n\nAfter that:\n" + coming.slice(1, 5).map(function (e) { return "• " + e.unit + ": " + examShortDate(e.date) + " " + formatTime(e.start); }).join("\n");
+    const rev = data.revision.filter(function (r) { return !r.done && r.date >= todayString(); }).sort(function (a, b) { return (a.date + a.start).localeCompare(b.date + b.start); })[0];
+    if (rev) text += "\n\nNext revision: " + rev.unit + ", " + examShortDate(rev.date) + " at " + formatTime(rev.start);
+    return { text: text };
   }
 
   if (q.includes("tomorrow")) {
@@ -1332,7 +1364,7 @@ function getAnswer(question) {
   }
 
   if (q.includes("help") || q.includes("what can you")) {
-    return { text: "Try asking:\n• What is my next class?\n• What do I have tomorrow?\n• What is due?\n• What is my average?\n• How many hours did I study?\n• CCS 121\n• Give me a study tip" };
+    return { text: "Try asking:\n• What is my next class?\n• What do I have tomorrow?\n• What is due?\n• When is my next exam?\n• What is my average?\n• How many hours did I study?\n• CCS 121\n• Give me a study tip" };
   }
 
   // Anything else: offer to ask a real AI (Claude) in a new tab
@@ -1892,34 +1924,68 @@ function setupProfile() {
    --------------------------------------------------------- */
 
 // --- Light / dark mode ---
-function setTheme(theme) {
-  if (theme === "dark") {
+// Light / dark mode has 3 settings (saved in this browser):
+//   "auto"  = follow the phone or computer (the default)
+//   "light" = always light
+//   "dark"  = always dark
+// The theme button goes Auto -> Light -> Dark -> Auto ...
+const THEME_KEY = "studyTrackerThemeMode";
+const phoneDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+
+function getThemeMode() {
+  try { return localStorage.getItem(THEME_KEY) || "auto"; } catch (error) { return "auto"; }
+}
+
+// Is the page dark right now? (in "auto" we ask the phone)
+function isDarkNow(mode) {
+  return mode === "dark" || (mode === "auto" && phoneDark !== null && phoneDark.matches);
+}
+
+function setTheme(mode) {
+  try { localStorage.setItem(THEME_KEY, mode); } catch (error) {}
+  applyTheme();
+}
+
+function applyTheme() {
+  const mode = getThemeMode();
+  const dark = isDarkNow(mode);
+  if (dark) {
     document.documentElement.dataset.theme = "dark";   // CSS: html[data-theme="dark"]
   } else {
     delete document.documentElement.dataset.theme;
   }
-  try { localStorage.setItem("studyTrackerTheme", theme); } catch (error) {}
   // the colour of the phone's top status bar follows light / dark mode
-  document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#121a11" : "#ffffff";
-  // every theme button shows what it will switch TO
+  document.querySelector('meta[name="theme-color"]').content = dark ? "#121a11" : "#ffffff";
+  // every theme button shows the CURRENT setting
+  const look = {
+    auto:  { icon: "🌓", word: "Auto",  tip: "Following your phone's dark mode. Tap for always light." },
+    light: { icon: "☀️", word: "Light", tip: "Always light. Tap for always dark." },
+    dark:  { icon: "🌙", word: "Dark",  tip: "Always dark. Tap to follow your phone again." }
+  }[mode] || { icon: "🌓", word: "Auto", tip: "" };
   document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
     // the icon and the word are in separate <span>s so phones can show just the icon
-    button.innerHTML = theme === "dark"
-      ? '<span class="theme-icon">☀️</span><span class="theme-label">Light</span>'
-      : '<span class="theme-icon">🌙</span><span class="theme-label">Dark</span>';
-    button.title = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+    button.innerHTML = '<span class="theme-icon">' + look.icon + '</span><span class="theme-label">' + look.word + "</span>";
+    button.title = look.tip;
+    button.setAttribute("aria-label", "Theme: " + look.word + ". " + look.tip);
   });
 }
 
 function setupTheme() {
-  const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-  setTheme(current);
+  try { localStorage.removeItem("studyTrackerTheme"); } catch (error) {}   // the old light/dark setting
+  applyTheme();
   document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
     button.addEventListener("click", function () {
-      const isDark = document.documentElement.dataset.theme === "dark";
-      setTheme(isDark ? "light" : "dark");
+      const next = { auto: "light", light: "dark", dark: "auto" }[getThemeMode()] || "auto";
+      setTheme(next);
+      toast(next === "auto" ? "🌓 Following your phone's dark mode" : next === "light" ? "☀️ Always light" : "🌙 Always dark");
     });
   });
+  // When the phone switches between light and dark (e.g. at sunset), switch too
+  if (phoneDark) {
+    const onChange = function () { if (getThemeMode() === "auto") applyTheme(); };
+    if (phoneDark.addEventListener) phoneDark.addEventListener("change", onChange);
+    else if (phoneDark.addListener) phoneDark.addListener(onChange);   // older iPhones
+  }
 }
 
 // --- Toast: a small message that pops up for 2 seconds ---
@@ -2071,6 +2137,34 @@ const broMessages = {
     "Bro {task} ({unit}) is due TOMORROW. Don't be that guy submitting at 11:59pm 😂",
     "Msee, {task} for {unit} is due tomorrow 📄 Start NOW, future you will thank you 🙏"
   ],
+  // NEW: exams and revision
+  examsStart: [
+    "Msee, exams start in {days} days 😳 {count} papers. Time to close TikTok and open the notes 📚",
+    "Heads up bro 📢 {days} days to exams. Every hour you revise now = less panic later 💪"
+  ],
+  examTomorrow: [
+    "Bro {unit} exam is TOMORROW at {time} 😳 Revise tonight, sleep early, no all-nighters 😂",
+    "Buda, {unit} paper kesho saa {time} 📝 Pack your pen, ID and exam card tonight!"
+  ],
+  examToday: [
+    "🚨 EXAM DAY 🚨 {unit} at {time} in {room}. Eat something, breathe, you got this 🔥",
+    "It's D-DAY msee 💀 {unit} at {time}, {room}. Pens ready, brain on, let's GOOO 🔥"
+  ],
+  examHour: [
+    "⏰ {unit} exam in {mins} mins at {room}! Drop everything and GO 🏃‍♂️💨 Don't forget your exam card",
+    "Bro!! {unit} starts {time} 😳 {mins} mins left. Leave NOW and find your seat in {room} 🪑"
+  ],
+  // NEW: the daily exam countdown notification
+  countdown: [
+    "Every day counts msee 📚 One topic today, one tomorrow. Let's go!",
+    "Bro, the clock is ticking ⏳ Open those notes, close TikTok 😂",
+    "Small steps daily = big marks later 💪 What are you revising today?",
+    "Hakuna kulala 😤 Revise a little now, relax after the exams 🎉"
+  ],
+  revisionNow: [
+    "📖 Revision time bro: {unit} at {time} ({mins} mins). Phone on silent, notes out 😤",
+    "Msee, {unit} revision in {mins} mins 📚 Future you will thank you 🙏"
+  ],
   overdue: [
     "Damn bro 💀 {task} ({unit}) is OVERDUE. Go beg the lecturer 😂🙏",
     "Ayaya 😬 {task} for {unit} is late. Submit it ASAP before it becomes a ZERO!"
@@ -2098,7 +2192,14 @@ const sisMessages = {
   catTomorrow: ["Sis {task} ({unit}) is TOMORROW 😳 Open those notes tonight or cry tomorrow 😭", "Heads up queen 📢 {task} for {unit} is tomorrow. No Netflix tonight, deal? 😂"],
   assignmentToday: ["Sis! {task} ({unit}) is due TODAY. Submit it before the lecturer roasts you 🔥"],
   assignmentTomorrow: ["Sis {task} ({unit}) is due TOMORROW. Don't be the one submitting at 11:59pm 😂"],
-  overdue: ["Ayaya sis 😬 {task} ({unit}) is OVERDUE. Submit it ASAP before it becomes a ZERO!"]
+  overdue: ["Ayaya sis 😬 {task} ({unit}) is OVERDUE. Submit it ASAP before it becomes a ZERO!"],
+  // NEW: exams and revision
+  examsStart: ["Sis, exams start in {days} days 😳 {count} papers. Time to open those notes, queen 📚"],
+  examTomorrow: ["Sis {unit} exam is TOMORROW at {time} 😳 Revise tonight, sleep early 💤", "Mrembo, {unit} paper kesho saa {time} 📝 Pack your pen, ID and exam card tonight!"],
+  examToday: ["🚨 EXAM DAY 🚨 {unit} at {time} in {room}. Eat something, breathe, you've got this queen 👑🔥"],
+  examHour: ["⏰ Sis {unit} exam in {mins} mins at {room}! Grab your bag and GO 🏃‍♀️💨 Don't forget your exam card"],
+  countdown: ["Every day counts sis 📚 One topic today, one tomorrow 💪", "Small steps daily = big marks later queen 👑 What are you revising today?"],
+  revisionNow: ["📖 Revision time sis: {unit} at {time} ({mins} mins). Phone on silent, notes out 💅"]
 };
 
 // Messages for "Prefer not to say"
@@ -2115,7 +2216,14 @@ const bossMessages = {
   catTomorrow: ["Heads up champ 📢 {task} ({unit}) is TOMORROW. Open those notes tonight 📚"],
   assignmentToday: ["{task} ({unit}) is due TODAY, boss. Submit it before the deadline 🔥"],
   assignmentTomorrow: ["{task} ({unit}) is due TOMORROW. Don't leave it for 11:59pm 😂"],
-  overdue: ["😬 {task} ({unit}) is OVERDUE. Submit it ASAP before it becomes a ZERO!"]
+  overdue: ["😬 {task} ({unit}) is OVERDUE. Submit it ASAP before it becomes a ZERO!"],
+  // NEW: exams and revision
+  examsStart: ["Heads up champ 📢 exams start in {days} days ({count} papers). Time to revise 📚"],
+  examTomorrow: ["{unit} exam is TOMORROW at {time}, boss 😳 Revise tonight, sleep early 💤"],
+  examToday: ["🚨 EXAM DAY 🚨 {unit} at {time} in {room}. Breathe, champ, you've got this 🔥"],
+  examHour: ["⏰ {unit} exam in {mins} mins at {room}! Time to move 🏃💨 Don't forget your exam card"],
+  countdown: ["Every day counts, champ 📚 One topic today, one tomorrow 💪", "Small steps daily = big marks later 💪 What are you revising today?"],
+  revisionNow: ["📖 Revision time: {unit} at {time} ({mins} mins). Phone on silent, notes out 📚"]
 };
 
 // The right set of messages for the logged-in user's gender
@@ -2163,8 +2271,10 @@ function markSent(key) {
 }
 
 // Show a notification on the phone (and a pop-up message inside the app)
-async function sendNotification(title, body) {
-  toast(title);
+// extra (optional): more notification options, e.g. { tag: "exam-countdown", silent: true }
+async function sendNotification(title, body, extra) {
+  extra = extra || {};
+  if (!extra.silent) toast(title);
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   const options = {
     body: body,
@@ -2173,6 +2283,8 @@ async function sendNotification(title, body) {
     vibrate: [200, 100, 200, 100, 300],   // buzz buzz buzzzz
     tag: title                            // the same reminder twice replaces itself instead of stacking
   };
+  Object.assign(options, extra);
+  if (options.silent) delete options.vibrate;   // quiet updates don't buzz
   try {
     // phones need the service worker to show notifications
     const registration = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
@@ -2206,6 +2318,9 @@ function checkReminders() {
       fillIn(pick(list), { unit: c.unit, time: formatTime(c.start), room: c.room, mins: minsLeft })
     );
   });
+
+  // NEW: exams (a week before, the day before, the morning of, 1 hour before) and revision sessions
+  checkExamReminders(now);
 
   // 2. CATs, exams and assignments (from 7am, not in the middle of the night 😂)
   if (now.getHours() < 7) return;
@@ -2255,6 +2370,7 @@ function showReminderState() {
   $("remindStatus").hidden = !on;
   $("remindMode").textContent = pushOn() ? " · 📲 even when the app is closed" : (pushServerUrl() ? " · only while the app is open" : "");
   $("remindPush").hidden = !(on && pushServerUrl() && !pushOn());
+  if ($("examCountdownToggle")) showCountdownToggle();
 }
 
 function setupReminders() {
@@ -2637,6 +2753,1082 @@ function setupNotes() {
 
 
 /* ---------------------------------------------------------
+   15b. EXAMS (NEW): exam timetable + revision plan
+   How it works:
+   1. You upload the university exam timetable (PDF, Excel,
+      CSV) or paste its text.
+   2. The app turns it into rows of boxes ("cells"), finds
+      every unit code, and keeps ONLY the units on your Units
+      page. Everything else in the file is ignored.
+   3. For each of your exams it works out the date, the time
+      and the venue, and shows you a short, simple timetable.
+   4. Reminders (section 14): a week and 3 days before exams
+      start, the day before each paper, the morning of it,
+      1 hour before it, and 10 minutes before each revision
+      session.
+   5. Revision plan: sessions on the days before each exam,
+      made for you or added by hand.
+   Saved in data.exams and data.revision.
+   --------------------------------------------------------- */
+
+let examImport = [];        // the exams found in the uploaded file, waiting for you to check them
+let editingExamId = null;   // null = adding a new exam; an id = editing that exam
+let examFromPdf = false;    // PDF boxes are measured in points, Excel boxes in columns
+
+// ---------- Reading dates ----------
+
+// Make "2027-01-12" from numbers, or "" if that date doesn't exist (e.g. 31 February)
+function isoDate(y, m, d) {
+  const date = new Date(y, m - 1, d);
+  if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return "";
+  return y + "-" + pad2(m) + "-" + pad2(d);
+}
+
+// "2027-01-12" plus 3 days -> "2027-01-15"
+function addDays(iso, days) {
+  const d = new Date(iso + "T00:00:00");
+  d.setDate(d.getDate() + days);
+  return isoDate(d.getFullYear(), d.getMonth() + 1, d.getDate());
+}
+
+// A date with no year ("Mon 12th Jan"): this year, or next year if that date has already passed
+function withYear(m, d) {
+  const year = new Date().getFullYear();
+  const thisYear = isoDate(year, m, d);
+  if (thisYear && daysUntil(thisYear) >= -60) return thisYear;
+  return isoDate(year + 1, m, d) || thisYear;
+}
+
+const MONTH_WORD = "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?";
+const DATE_RES = [
+  /\b(20\d{2})-(\d{1,2})-(\d{1,2})\b/,                                                         // 2027-01-12
+  /\b(\d{1,2})([\/.\-])(\d{1,2})\2(\d{4}|\d{2})\b/,                                              // 12/01/2027, 12.1.27
+  new RegExp("\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?" + MONTH_WORD + ",?\\s*(\\d{4})?", "i"), // 12th January 2027
+  new RegExp("\\b" + MONTH_WORD + "\\s+(\\d{1,2})(?!\\d)(?:st|nd|rd|th)?,?\\s*(\\d{4})?", "i")      // January 12, 2027
+];
+const MONTH_LIST = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+// Find a date anywhere in a piece of text. Returns "2027-01-12", or "" if there is none.
+// 12/01/2027 is read as 12 January (day first, like in Kenya).
+function parseExamDate(text) {
+  text = String(text || "");
+  let m = text.match(DATE_RES[0]);
+  if (m) return isoDate(Number(m[1]), Number(m[2]), Number(m[3]));
+  m = text.match(DATE_RES[1]);
+  if (m) {
+    let day = Number(m[1]), month = Number(m[3]);
+    const year = m[4].length === 2 ? 2000 + Number(m[4]) : Number(m[4]);
+    if (month > 12 && day <= 12) { const swap = day; day = month; month = swap; }   // 1/25/2027 (month first)
+    return isoDate(year, month, day);
+  }
+  m = text.match(DATE_RES[2]);
+  if (m) {
+    const month = MONTH_LIST.indexOf(m[2].toLowerCase()) + 1;
+    return m[3] ? isoDate(Number(m[3]), month, Number(m[1])) : withYear(month, Number(m[1]));
+  }
+  m = text.match(DATE_RES[3]);
+  if (m) {
+    const month = MONTH_LIST.indexOf(m[1].toLowerCase()) + 1;
+    return m[3] ? isoDate(Number(m[3]), month, Number(m[2])) : withYear(month, Number(m[2]));
+  }
+  return "";
+}
+
+// Take the dates out of a text, so "12-01-2027" isn't read as a time like "12 to 1"
+function removeDates(text) {
+  DATE_RES.forEach(function (re) {
+    text = text.replace(new RegExp(re.source, "gi"), function (found) { return parseExamDate(found) ? " " : found; });
+  });
+  return text;
+}
+
+// ---------- Reading times ----------
+
+const TIME_PART = "\\d{1,2}(?:[:.]\\d{2})?\\s*(?:[ap]\\.?\\s?m\\.?)?";
+const RANGE_RE = new RegExp("\\b(" + TIME_PART + ")\\s*(?:-|–|—|to)\\s*(" + TIME_PART + ")", "i");
+const ONE_TIME_RE = /\b(\d{1,2}[:.]\d{2}\s*(?:[ap]\.?\s?m\.?)?|\d{1,2}\s*[ap]\.?\s?m\.?)/i;
+// every unit code in a text (made when needed: CODE_RE is defined further down the file)
+function codeReAll() { return new RegExp(CODE_RE.source, "g"); }
+
+// "9.00 a.m." -> "9.00am" (the form parseTime understands)
+function tidyTime(text) {
+  return text.replace(/\s+/g, "").replace(/([ap])\.?m\.?/i, "$1m");
+}
+
+// Find an exam time in a text: "9.00-11.00am" -> { start: "09:00", end: "11:00" }.
+// Only a start time ("9:00 AM")? The exam is taken as 2 hours long (guessed: true).
+function findExamTime(text) {
+  text = removeDates(String(text || "")).replace(codeReAll(), " ").replace(/noon/gi, "pm");
+  const m = text.match(RANGE_RE);
+  if (m && /[:.]|[ap]\.?\s?m/i.test(m[0])) {
+    const range = parseRange(tidyTime(m[1]) + "-" + tidyTime(m[2]));
+    if (range) return { start: range.start, end: range.end, guessed: false };
+  }
+  const one = text.match(ONE_TIME_RE);
+  if (one) {
+    const start = parseTime(tidyTime(one[1]));
+    if (start) {
+      const endMins = Math.min(minutesOfDay(start) + 120, 23 * 60 + 59);
+      return { start: start, end: pad2(Math.floor(endMins / 60)) + ":" + pad2(endMins % 60), guessed: true };
+    }
+  }
+  return null;
+}
+
+// Every unit code in a text: "CCS 121/CIR 101" -> ["CCS 121", "CIR 101"]
+function codesIn(text) {
+  const codes = [];
+  String(text || "").replace(codeReAll(), function (all, letters, digits) {
+    codes.push(normalizeCode(letters + " " + digits));
+    return all;
+  });
+  return codes;
+}
+
+// The box in a list that is nearest to a position (x)
+function nearest(list, x) {
+  let best = null;
+  list.forEach(function (item) {
+    if (!best || Math.abs(item.x - x) < Math.abs(best.x - x)) best = item;
+  });
+  return best;
+}
+
+// The venue of an exam: from a "Venue" column, or the short text left in the same box ("CCS 121 LH 1" -> "LH 1")
+function findVenue(cells, cell, venueX, unit) {
+  if (venueX !== null) {
+    const v = nearest(cells, venueX);
+    const close = Math.abs(v.x - venueX) <= (examFromPdf ? 40 : 0.5);
+    if (v && v !== cell && close && !codesIn(v.text).length) return v.text.trim();
+  }
+  let rest = removeDates(cell.text).replace(codeReAll(), " ");
+  const time = rest.match(RANGE_RE);
+  if (time) rest = rest.replace(time[0], " ");
+  rest = rest.replace(ONE_TIME_RE, " ")
+    .replace(/\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?/gi, " ")
+    .replace(/\b(venue|room|time|date|session)\b:?/gi, " ");
+  if (unit.name) rest = rest.split(unit.name).join(" ");
+  rest = rest.replace(/[()[\],;:\/&|]+/g, " ").replace(/^[\s\-–.]+|[\s\-–.]+$/g, "").replace(/\s+/g, " ").trim();
+  if (rest.length >= 2 && rest.length <= 25) return rest;
+  // Still nothing? A short box of its own in the same row that looks like a venue ("LAB 5", "HALL B", "ONLINE")
+  const other = cells.filter(function (o) {
+    const t = o.text.trim();
+    return o !== cell && t.length <= 15 && !codesIn(t).length && !parseExamDate(t) && !findExamTime(t) &&
+      !/^(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?$/i.test(t) && (/\d/.test(t) || t === t.toUpperCase());
+  });
+  return other.length ? other[other.length - 1].text.trim() : "";
+}
+
+// ---------- The "brain": find YOUR exams in the rows of the file ----------
+// rows = a list of rows; each row is a list of boxes: { text: "CCS 121", x: position }
+// A row with "reset: true" means a new sheet starts (forget the date and time above it).
+function findMyExams(rows) {
+  const found = [];
+  let date = "", time = null, slots = [], dateSlots = [], venueX = null;
+
+  // PDF only: the lines of one table row form a "block". If a block has exactly one date,
+  // every line in it gets that date, even lines ABOVE the date (the date box may be centred).
+  const blockDates = {};
+  rows.forEach(function (cells) {
+    if (cells.block === undefined) return;
+    const ds = cells.map(function (c) { return parseExamDate(c.text); }).filter(Boolean);
+    if (ds.length !== 1) return;
+    const list = blockDates[cells.block] = blockDates[cells.block] || [];
+    if (list.indexOf(ds[0]) === -1) list.push(ds[0]);
+  });
+  function blockDate(cells) {
+    const list = blockDates[cells.block];
+    return list && list.length === 1 ? list[0] : "";
+  }
+
+  rows.forEach(function (cells) {
+    if (cells.reset) { date = ""; time = null; slots = []; dateSlots = []; venueX = null; return; }
+    const hasCode = cells.some(function (c) { return codesIn(c.text).length > 0; });
+
+    // the dates and times written in this row
+    const dates = [], times = [];
+    cells.forEach(function (c) {
+      const d = parseExamDate(c.text);
+      if (d) dates.push({ x: c.x, date: d });
+      const t = findExamTime(c.text);
+      if (t) times.push({ x: c.x, time: t });
+    });
+
+    // A heading row with no unit codes:
+    //   - 2 or more times  = a grid with the exam times along the top
+    //   - 2 or more dates  = a grid with the dates along the top
+    //   - a "Venue" box    = a list with a venue column
+    if (!hasCode) {
+      if (times.length >= 2 && dates.length < 2) { slots = times; return; }
+      if (dates.length >= 2) { dateSlots = dates; return; }
+      const venueCell = cells.find(function (c) { return /^(exam\s*)?(venue|room|hall|location)s?\b/i.test(c.text.trim()); });
+      if (venueCell) venueX = venueCell.x;
+    }
+
+    // The date / time in this row also count for the rows below it (a merged box covers many rows)
+    const rowDate = dates.length ? dates[0].date : "";
+    if (rowDate) {
+      if (rowDate !== date) time = null;   // a new day: forget the old time
+      date = rowDate;
+    }
+    let rowTime = null;
+    const ranges = times.filter(function (t) { return !t.time.guessed; });
+    const singles = times.filter(function (t) { return t.time.guessed; });
+    if (ranges.length) rowTime = ranges[0].time;
+    else if (singles.length >= 2 && singles[1].time.start > singles[0].time.start) {
+      rowTime = { start: singles[0].time.start, end: singles[1].time.start, guessed: false };  // "Start" and "End" columns
+    } else if (singles.length) rowTime = singles[0].time;
+    if (rowTime) time = rowTime;
+
+    // Now the unit codes. Keep only YOUR units.
+    cells.forEach(function (c) {
+      codesIn(c.text).forEach(function (code) {
+        const unit = findUnitByCode(code);
+        if (!unit) return;
+        const slot = !rowTime && slots.length ? nearest(slots, c.x) : null;
+        const dateSlot = !rowDate && dateSlots.length ? nearest(dateSlots, c.x) : null;
+        const t = rowTime || (slot && slot.time) || time;
+        found.push({
+          unit: unit.code,
+          date: rowDate || (dateSlot && dateSlot.date) || blockDate(cells) || date,
+          start: t ? t.start : "",
+          end: t ? t.end : "",
+          guessed: t ? t.guessed : false,
+          venue: findVenue(cells, c, venueX, unit)
+        });
+      });
+    });
+  });
+  return tidyFoundExams(found);
+}
+
+// The same exam found twice (e.g. two venues): keep one. Drop a copy with no date/time if a full one exists.
+function tidyFoundExams(found) {
+  const out = [];
+  found.forEach(function (e) {
+    const same = out.find(function (o) { return o.unit === e.unit && o.date === e.date && o.start === e.start; });
+    if (!same) { out.push(e); return; }
+    if (e.venue && same.venue.split(" / ").indexOf(e.venue) === -1) same.venue = same.venue ? same.venue + " / " + e.venue : e.venue;
+  });
+  return out.filter(function (e) {
+    return !out.some(function (o) {
+      return o !== e && o.unit === e.unit && ((!e.date && o.date) || (e.date === o.date && !e.start && o.start));
+    });
+  }).sort(function (a, b) { return examSortKey(a).localeCompare(examSortKey(b)); });
+}
+
+// ---------- Turning a file into rows of boxes ----------
+
+// PDF: PDF.js gives every bit of text with its position. Text at the same height = one row;
+// a big gap between two bits of text = a new box.
+async function pdfToRows(file) {
+  const pdfjsLib = await loadPdfJs();
+  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+  const rows = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const content = await page.getTextContent();
+    const items = content.items
+      .filter(function (i) { return i.str && i.str.trim(); })
+      .map(function (i) {
+        return { text: i.str, x: i.transform[4], y: i.transform[5], w: i.width || 0, h: Math.abs(i.transform[3]) || 10 };
+      })
+      .sort(function (a, b) { return b.y - a.y || a.x - b.x; });
+    const lines = [];
+    items.forEach(function (it) {
+      const last = lines[lines.length - 1];
+      if (last && Math.abs(last.y - it.y) <= Math.max(2, it.h * 0.4)) last.items.push(it);
+      else lines.push({ y: it.y, items: [it] });
+    });
+    // Lines close together belong to the same table row; a bigger gap starts a new row ("block")
+    const gaps = [];
+    for (let i = 1; i < lines.length; i++) gaps.push(lines[i - 1].y - lines[i].y);
+    const lineGap = gaps.length ? gaps.slice().sort(function (a, b) { return a - b; })[Math.floor(gaps.length / 4)] : 0;
+    let block = 0;
+    lines.forEach(function (line, i) {
+      if (i > 0 && gaps[i - 1] > lineGap * 1.4) block++;
+      const cells = [];
+      let cell = null;
+      line.items.sort(function (a, b) { return a.x - b.x; }).forEach(function (it) {
+        if (cell && it.x - cell.right <= Math.max(4, it.h * 0.8)) {
+          cell.text += (it.x - cell.right > 1 ? " " : "") + it.text;
+          cell.right = Math.max(cell.right, it.x + it.w);
+        } else {
+          cell = { text: it.text, left: it.x, right: it.x + it.w };
+          cells.push(cell);
+        }
+      });
+      // a box's position = its middle (headings are usually centred over their column)
+      const row = cells.map(function (c) { return { text: c.text.trim(), x: (c.left + c.right) / 2 }; });
+      row.block = p * 10000 + block;
+      rows.push(row);
+    });
+  }
+  return rows;
+}
+
+// Excel: read every box of every sheet. Dates are worked out from Excel's own date numbers.
+function excelCellText(XLSX, cell) {
+  if (cell.t === "n" && cell.z && XLSX.SSF.is_date(cell.z)) {
+    const day = Math.floor(cell.v);
+    const mins = Math.round((cell.v - day) * 1440);
+    const time = pad2(Math.floor(mins / 60) % 24) + ":" + pad2(mins % 60);
+    if (day < 1) return time;                                                  // only a time
+    const iso = new Date(Math.round((day - 25569) * 86400000)).toISOString().slice(0, 10);
+    return mins ? iso + " " + time : iso;
+  }
+  return String(cell.w != null ? cell.w : cell.v);
+}
+
+async function excelToRows(file) {
+  const XLSX = await loadXlsx();
+  const book = XLSX.read(await file.arrayBuffer(), { type: "array", cellNF: true });
+  const rows = [];
+  book.SheetNames.forEach(function (name) {
+    const sheet = book.Sheets[name];
+    if (!sheet["!ref"]) return;
+    // merged boxes: copy the first box into all of them
+    (sheet["!merges"] || []).forEach(function (mg) {
+      const first = sheet[XLSX.utils.encode_cell(mg.s)];
+      if (!first) return;
+      for (let r = mg.s.r; r <= mg.e.r; r++) {
+        for (let c = mg.s.c; c <= mg.e.c; c++) {
+          const ref = XLSX.utils.encode_cell({ r: r, c: c });
+          if (!sheet[ref]) sheet[ref] = Object.assign({}, first);
+        }
+      }
+    });
+    const reset = [];
+    reset.reset = true;
+    rows.push(reset);
+    const range = XLSX.utils.decode_range(sheet["!ref"]);
+    for (let r = range.s.r; r <= range.e.r; r++) {
+      const cells = [];
+      for (let c = range.s.c; c <= range.e.c; c++) {
+        const cell = sheet[XLSX.utils.encode_cell({ r: r, c: c })];
+        if (!cell || cell.v == null) continue;
+        const text = excelCellText(XLSX, cell).trim();
+        if (text) cells.push({ text: text, x: c });
+      }
+      if (cells.length) rows.push(cells);
+    }
+  });
+  return rows;
+}
+
+// Text (pasted, .txt or .csv): one line = one row. Boxes are split by tabs, "|" or 2+ spaces.
+function textToRows(text, isCsv) {
+  const lines = isCsv ? parseCSV(text) : String(text).replace(/\r/g, "").split("\n").map(function (line) {
+    return line.split(/\t|\s\|\s|\s{2,}/);
+  });
+  return lines.map(function (parts) {
+    return parts.map(function (t, i) { return { text: String(t).trim(), x: i }; }).filter(function (c) { return c.text; });
+  }).filter(function (cells) { return cells.length; });
+}
+
+async function readExamFile(file) {
+  examFromPdf = /\.pdf$/i.test(file.name);
+  if (examFromPdf) return pdfToRows(file);
+  if (/\.xlsx?$/i.test(file.name)) return excelToRows(file);
+  return textToRows(await file.text(), /\.csv$/i.test(file.name));
+}
+
+// ---------- Helpers for the exams you saved ----------
+
+function examSortKey(e) { return (e.date || "9999-99-99") + " " + (e.start || "99:99"); }
+function sortedExams() {
+  if (!data) return [];
+  if (!data.exams) data.exams = [];          // data from before the Exams page
+  if (!data.revision) data.revision = [];
+  return data.exams.slice().sort(function (a, b) { return examSortKey(a).localeCompare(examSortKey(b)); }); }
+function examComplete(e) { return Boolean(e.date && e.start && e.end); }
+function examStartTime(e) { return new Date(e.date + "T" + e.start + ":00"); }
+function examEndTime(e) { return new Date(e.date + "T" + (e.end || e.start) + ":00"); }
+
+// "Monday 12 January" / "Mon 12 Jan"
+function longDate(iso) { return new Date(iso + "T00:00:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }); }
+function examShortDate(iso) { return new Date(iso + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }); }
+
+// 4000 minutes -> "2 days 18 h"
+function countdown(mins) {
+  const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
+  if (d >= 2) return d + " days" + (h ? " " + h + " h" : "");
+  if (d === 1) return "1 day" + (h ? " " + h + " h" : "");
+  if (h) return h + " h" + (m ? " " + m + " min" : "");
+  return m + " min";
+}
+
+// "Today", "Tomorrow", "In 5 days", "Done"
+function dayBadge(iso) {
+  const d = daysUntil(iso);
+  if (d < 0) return '<span class="badge">Done</span>';
+  if (d === 0) return '<span class="badge exam">Today</span>';
+  if (d === 1) return '<span class="badge soon">Tomorrow</span>';
+  return '<span class="badge' + (d <= 3 ? " soon" : "") + '">In ' + d + " days</span>";
+}
+
+// Two of your exams at the same time?
+function examsClash(a, b) {
+  return a !== b && examComplete(a) && examComplete(b) && a.date === b.date && a.start < b.end && b.start < a.end;
+}
+
+// Units on your Units page that have no exam yet
+function unitsWithoutExam(exams) {
+  return data.units.filter(function (u) {
+    return !exams.some(function (e) { return normalizeCode(e.unit) === normalizeCode(u.code); });
+  }).map(function (u) { return u.code; });
+}
+
+// ---------- Showing what was found, so you can check it ----------
+
+function showExamPreview(rows, sourceName) {
+  if (data.units.length === 0) {
+    $("examPreview").innerHTML = '<div class="card"><p class="tt-warn">Add your units on the Units page first: the app uses them to find your exams.</p></div>';
+    return;
+  }
+  examImport = findMyExams(rows);
+  const anyText = rows.some(function (r) { return r.length; });
+  if (examImport.length === 0) {
+    $("examPreview").innerHTML = '<div class="card"><p class="tt-warn">' + (anyText
+      ? "None of your units (" + escapeHTML(data.units.map(function (u) { return u.code; }).join(", ")) + ") were found in " + escapeHTML(sourceName) + ". Check that it is the right timetable, or add your exams with \"Add an exam\"."
+      : escapeHTML(sourceName) + " has no text the app can read (it is probably a scanned picture). Use \"Paste the text\" or \"Add an exam\".") + "</p></div>";
+    return;
+  }
+
+  const missing = unitsWithoutExam(examImport);
+  const clashes = examImport.filter(function (e) { return examImport.some(function (o) { return examsClash(e, o); }); });
+  const twice = examImport.filter(function (e) { return examImport.filter(function (o) { return o.unit === e.unit; }).length > 1; });
+  let rowsHtml = "";
+  examImport.forEach(function (e, i) {
+    rowsHtml += '<tr data-i="' + i + '"><td><input type="checkbox" checked aria-label="Keep this exam"></td>' +
+      "<td>" + (e.date ? examShortDate(e.date) : '<span class="missing">no date</span>') + "</td>" +
+      "<td>" + (e.start ? formatTime(e.start) + " – " + formatTime(e.end) + (e.guessed ? ' <span class="missing">(end guessed)</span>' : "") : '<span class="missing">no time</span>') + "</td>" +
+      "<td><strong>" + escapeHTML(e.unit) + "</strong> " + escapeHTML(unitName(e.unit) || "") + "</td>" +
+      "<td>" + (e.venue ? escapeHTML(e.venue) : '<span class="missing">–</span>') + "</td></tr>";
+  });
+  $("examPreview").innerHTML = '<div class="card tt-preview">' +
+    "<h3>Found " + examImport.length + " of your exams in " + escapeHTML(sourceName) + " 🎯</h3>" +
+    '<p class="hint">Only the units on your Units page are kept. Check them against the original, and untick any that are wrong.</p>' +
+    '<div class="scroll"><table class="table"><thead><tr><th></th><th>Date</th><th>Time</th><th>Unit</th><th>Venue</th></tr></thead><tbody id="examPreviewRows">' + rowsHtml + "</tbody></table></div>" +
+    (missing.length ? '<p class="tt-warn">Not found in the file: <strong>' + escapeHTML(missing.join(", ")) + "</strong>. Look for them in the original timetable and add them with \"Add an exam\".</p>" : '<p class="hint">✅ Every one of your units was found.</p>') +
+    (twice.length ? '<p class="tt-warn">Some units appear more than once (' + escapeHTML(twice.map(function (e) { return e.unit; }).filter(function (c, i, a) { return a.indexOf(c) === i; }).join(", ")) + "). Untick the ones that are not for your class.</p>" : "") +
+    (clashes.length ? '<p class="tt-warn">⚠️ Clash: ' + escapeHTML(clashes.map(function (e) { return e.unit + " (" + examShortDate(e.date) + " " + formatTime(e.start) + ")"; }).join(", ")) + " are at the same time. Tell your department early.</p>" : "") +
+    '<div class="modal-buttons">' +
+      '<button type="button" class="btn" id="examImportSave">Save as my exam timetable</button>' +
+      '<button type="button" class="btn ghost" id="examImportAdd">Add to my exam timetable</button>' +
+      '<button type="button" class="btn ghost" id="examImportCancel">Cancel</button>' +
+    "</div></div>";
+
+  $("examPreviewRows").addEventListener("change", function (event) {
+    const row = event.target.closest("tr");
+    if (row) row.classList.toggle("off", !event.target.checked);
+  });
+  $("examImportSave").addEventListener("click", function () { applyExamImport(true); });
+  $("examImportAdd").addEventListener("click", function () { applyExamImport(false); });
+  $("examImportCancel").addEventListener("click", function () { examImport = []; $("examPreview").innerHTML = ""; });
+  $("examPreview").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function applyExamImport(replace) {
+  const keep = [];
+  document.querySelectorAll("#examPreviewRows tr").forEach(function (row) {
+    if (row.querySelector("input").checked) keep.push(examImport[Number(row.dataset.i)]);
+  });
+  if (keep.length === 0) { alert("Tick at least one exam to save."); return; }
+  if (replace && data.exams.length && !confirm("Replace your " + data.exams.length + " saved exams with these " + keep.length + "?")) return;
+  if (replace) data.exams = [];
+  let added = 0;
+  keep.forEach(function (e) {
+    const exists = data.exams.some(function (x) { return x.unit === e.unit && x.date === e.date && x.start === e.start; });
+    if (exists) return;
+    data.exams.push({ id: makeId(), unit: e.unit, date: e.date, start: e.start, end: e.end, venue: e.venue || "" });
+    added++;
+  });
+  saveData();
+  examImport = [];
+  $("examPreview").innerHTML = "";
+  renderAll();
+  toast("Saved " + added + " exam" + (added === 1 ? "" : "s") + " ✓");
+  $("examTimetableList").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// ---------- Your simple exam timetable ----------
+
+function renderExamTimetable() {
+  const exams = sortedExams();
+  const now = new Date();
+  const ready = exams.filter(examComplete);
+
+  // 1. The "next exam" card
+  const next = ready.find(function (e) { return examEndTime(e) > now; });
+  const doneCount = ready.filter(function (e) { return examEndTime(e) <= now; }).length;
+  if (exams.length === 0) {
+    $("examNext").innerHTML = '<div><div class="label">Exam timetable</div><div class="big">No exams yet</div>' +
+      '<div class="meta">Upload the exam timetable below and the app will pick out your ' + data.units.length + " units.</div></div>";
+  } else if (!next) {
+    $("examNext").innerHTML = '<div><div class="label">All done</div><div class="big">You finished your exams 🎉</div>' +
+      '<div class="meta">Enjoy the break. Remember to enter your marks on the Grades page when results come out.</div></div>';
+  } else {
+    const writing = examStartTime(next) <= now;
+    $("examNext").innerHTML = "<div>" +
+      '<div class="label">' + (writing ? "Happening now" : "Next exam") + "</div>" +
+      '<div class="big">' + escapeHTML(next.unit) + " · " + escapeHTML(unitName(next.unit) || "") + "</div>" +
+      '<div class="meta">📅 ' + longDate(next.date) + " · ⏰ " + formatTime(next.start) + " – " + formatTime(next.end) + (next.venue ? " · 📍 " + escapeHTML(next.venue) : "") + "</div></div>" +
+      '<div class="exam-count">' + countdownHTML(writing ? examEndTime(next) : examStartTime(next)) + '<span class="sub">' + (writing ? "left in the exam · good luck! 🍀" : "to go") + "</span></div>" +
+      '<div class="exam-progress"><div class="bar-label"><span>' + doneCount + " of " + ready.length + ' papers done</span></div><div class="bar-track"><div class="bar-fill" style="width:' + (ready.length ? doneCount / ready.length * 100 : 0) + '%"></div></div></div>';
+  }
+
+  // 2. The list, one block per day
+  if (exams.length === 0) {
+    $("examTimetableList").innerHTML = '<div class="exam-empty"><span class="big-icon">📝</span>Your exams will show here, one day at a time.</div>';
+  } else {
+    let html = "";
+    let lastDate = null;
+    let previousDate = todayString();
+    exams.forEach(function (e) {
+      const complete = examComplete(e);
+      const groupDate = e.date || "";
+      if (groupDate !== lastDate) {
+        if (lastDate !== null) html += "</div>";
+        html += '<div class="exam-day"><div class="exam-date">' + (groupDate ? longDate(groupDate) + " " + dayBadge(groupDate) : "Needs a date or time ✎") + "</div>";
+        lastDate = groupDate;
+      }
+      const status = !complete ? "fix" : examEndTime(e) <= now ? "done" : examStartTime(e) <= now ? "now" : "";
+      const clash = exams.some(function (o) { return examsClash(e, o); });
+      let free = "";
+      if (complete && status === "" && e.date >= previousDate) {
+        const days = Math.round((new Date(e.date + "T00:00:00") - new Date(previousDate + "T00:00:00")) / 86400000) - (previousDate === todayString() ? 0 : 1);
+        free = days <= 0 ? "No free day before it" : days + " free day" + (days === 1 ? "" : "s") + " to revise";
+      }
+      if (complete) previousDate = e.date;
+      html += '<div class="ex-item ' + status + '">' +
+        '<div class="exam-time">' + (e.start ? formatTime(e.start) + "<span>to " + formatTime(e.end) + "</span>" : '<span class="missing">no time</span>') + "</div>" +
+        '<div class="grow"><strong>' + escapeHTML(e.unit) + "</strong> " + escapeHTML(unitName(e.unit) || "") +
+          '<div class="meta">' + (e.venue ? "📍 " + escapeHTML(e.venue) : "📍 Venue not set") + (free ? " · " + free : "") + "</div></div>" +
+        (clash ? '<span class="badge overdue">Clash!</span>' : "") +
+        (status === "now" ? '<span class="badge exam">Now</span>' : "") +
+        '<div class="row-actions"><button class="icon-btn edit" title="Edit" onclick="startEditExam(\'' + e.id + '\')">✎</button>' +
+        '<button class="icon-btn" title="Delete" onclick="deleteExam(\'' + e.id + '\')">✕</button></div></div>';
+    });
+    html += "</div>";
+    const missing = unitsWithoutExam(exams);
+    if (missing.length) html += '<p class="hint">No exam saved yet for: ' + escapeHTML(missing.join(", ")) + '. If they have exams, add them with "Add an exam".</p>';
+    $("examTimetableList").innerHTML = html;
+  }
+
+  renderRevision();
+  tickCountdowns();
+}
+
+// ---------- Live countdown (NEW) ----------
+// countdownHTML() makes the 4 boxes: days, hours, mins, secs. tickCountdowns() runs every
+// second and only changes the numbers, so the page doesn't jump.
+function countdownHTML(target) {
+  return '<div class="cd" data-to="' + target.getTime() + '">' + ["days", "hours", "mins", "secs"].map(function (u) {
+    return '<div class="cd-box"><span class="cd-num" data-u="' + u + '">–</span><span class="cd-unit">' + u + "</span></div>";
+  }).join("") + "</div>";
+}
+
+// redraw = true only from the once-a-second timer, so a redraw can never start another redraw
+function tickCountdowns(redraw) {
+  let ended = false;
+  document.querySelectorAll(".cd[data-to]").forEach(function (el) {
+    const s = Math.max(0, Math.floor((Number(el.dataset.to) - Date.now()) / 1000));
+    if (s === 0) ended = true;
+    const value = { days: Math.floor(s / 86400), hours: Math.floor((s % 86400) / 3600), mins: Math.floor((s % 3600) / 60), secs: s % 60 };
+    el.querySelectorAll(".cd-num").forEach(function (n) {
+      const text = n.dataset.u === "days" ? String(value.days) : pad2(value[n.dataset.u]);
+      if (n.textContent !== text) n.textContent = text;
+    });
+  });
+  // the exam started (or finished): redraw, so the countdown moves on
+  if (ended && redraw) { renderExamTimetable(); renderExamBanners(); }
+}
+
+// The countdown banner on the Home page and the Dashboard
+function renderExamBanners() {
+  const now = new Date();
+  const exams = sortedExams().filter(examComplete);
+  const next = exams.find(function (e) { return examEndTime(e) > now; });
+  let html = "";
+  if (next) {
+    const writing = examStartTime(next) <= now;
+    const left = exams.filter(function (e) { return examEndTime(e) > now; }).length;
+    const noneDone = exams.every(function (e) { return examEndTime(e) > now; });
+    const label = writing ? "✍️ Writing now · time left" : noneDone ? "📝 Exams start in" : "📝 Next exam in";
+    html = '<span class="eb-text"><span class="eb-label">' + label + "</span>" +
+      '<span class="eb-unit">' + escapeHTML(next.unit) + (unitName(next.unit) ? " · " + escapeHTML(unitName(next.unit)) : "") + "</span>" +
+      '<span class="eb-meta">' + examShortDate(next.date) + " · " + formatTime(next.start) + (next.venue ? " · " + escapeHTML(next.venue) : "") +
+      " · " + left + " paper" + (left === 1 ? "" : "s") + " left</span></span>" +
+      countdownHTML(writing ? examEndTime(next) : examStartTime(next));
+  }
+  ["homeExamCountdown", "dashExamCountdown"].forEach(function (id) {
+    $(id).hidden = !next;
+    $(id).innerHTML = html;
+  });
+  tickCountdowns();
+}
+
+function deleteExam(id) {
+  if (!confirm("Delete this exam from your exam timetable?")) return;
+  data.exams = data.exams.filter(function (e) { return e.id !== id; });
+  if (editingExamId === id) stopEditExam();
+  saveData();
+  renderAll();
+  toast("Exam deleted");
+}
+
+// Show the panel for one option: "upload", "paste" or "add"
+function showExamOption(which) {
+  document.querySelectorAll(".ex-option").forEach(function (b) { b.classList.toggle("active", b.dataset.ex === which); });
+  $("exUploadPanel").hidden = which !== "upload";
+  $("exPastePanel").hidden = which !== "paste";
+  $("examForm").hidden = which !== "add";
+}
+
+function startEditExam(id) {
+  const e = data.exams.find(function (x) { return x.id === id; });
+  editingExamId = id;
+  showExamOption("add");
+  $("examUnit").value = e.unit;
+  $("examDate").value = e.date || "";
+  $("examStart").value = e.start || "";
+  $("examEnd").value = e.end || "";
+  $("examVenue").value = e.venue || "";
+  $("examFormTitle").textContent = "Edit " + e.unit + " exam";
+  $("examSubmit").textContent = "Save changes";
+  $("examCancel").hidden = false;
+  $("examForm").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function stopEditExam() {
+  editingExamId = null;
+  $("examForm").reset();
+  $("examFormTitle").textContent = "Add an exam";
+  $("examSubmit").textContent = "Add exam";
+  $("examCancel").hidden = true;
+}
+
+// ---------- Download, print and calendar ----------
+
+function downloadFile(name, type, content) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([content], { type: type }));
+  link.download = name;
+  link.click();
+}
+
+function examCSV() {
+  const q = function (v) { return '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"'; };
+  const lines = [["Date", "Day", "Start", "End", "Unit code", "Unit name", "Venue"].map(q).join(",")];
+  sortedExams().forEach(function (e) {
+    const day = e.date ? new Date(e.date + "T00:00:00").toLocaleDateString(undefined, { weekday: "long" }) : "";
+    lines.push([e.date, day, e.start, e.end, e.unit, unitName(e.unit), e.venue].map(q).join(","));
+  });
+  return "\ufeff" + lines.join("\r\n");
+}
+
+// A calendar file (.ics). Opening it adds every exam and revision session to your phone's
+// calendar, with alarms. Those alarms work even when this app is closed.
+function examCalendar() {
+  const esc = function (t) { return String(t || "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n"); };
+  const when = function (date, time) { return date.replace(/-/g, "") + "T" + time.replace(":", "") + "00"; };
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Study Tracker//Exams//EN", "CALSCALE:GREGORIAN", "X-WR-CALNAME:My exams"];
+  function alarm(trigger, text) { lines.push("BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:" + trigger, "DESCRIPTION:" + esc(text), "END:VALARM"); }
+  data.exams.filter(examComplete).forEach(function (e) {
+    lines.push("BEGIN:VEVENT", "UID:exam-" + e.id + "@study-tracker", "DTSTAMP:" + stamp,
+      "DTSTART:" + when(e.date, e.start), "DTEND:" + when(e.date, e.end),
+      "SUMMARY:" + esc("📝 EXAM: " + e.unit + " " + (unitName(e.unit) || "")), "LOCATION:" + esc(e.venue));
+    alarm("-P1D", e.unit + " exam tomorrow");
+    alarm("-PT1H", e.unit + " exam in 1 hour");
+    lines.push("END:VEVENT");
+  });
+  data.revision.filter(function (r) { return !r.done && r.date >= todayString(); }).forEach(function (r) {
+    lines.push("BEGIN:VEVENT", "UID:revision-" + r.id + "@study-tracker", "DTSTAMP:" + stamp,
+      "DTSTART:" + when(r.date, r.start), "DTEND:" + when(r.date, r.end),
+      "SUMMARY:" + esc("📖 Revise " + r.unit + " " + (unitName(r.unit) || "")));
+    alarm("-PT10M", "Revision: " + r.unit);
+    lines.push("END:VEVENT");
+  });
+  lines.push("END:VCALENDAR");
+  return lines.join("\r\n");
+}
+
+// A clean page with just your exams, ready to print or save as PDF
+function printExams() {
+  const exams = sortedExams();
+  if (!exams.length) { toast("No exams to print yet"); return; }
+  let rows = "";
+  exams.forEach(function (e) {
+    rows += "<tr><td>" + (e.date ? longDate(e.date) : "–") + "</td><td>" + (e.start ? formatTime(e.start) + " – " + formatTime(e.end) : "–") +
+      "</td><td><b>" + escapeHTML(e.unit) + "</b></td><td>" + escapeHTML(unitName(e.unit) || "") + "</td><td>" + escapeHTML(e.venue || "–") + "</td></tr>";
+  });
+  const page = window.open("", "_blank");
+  if (!page) { alert("Your browser blocked the print window. Use ⬇️ Download instead."); return; }
+  page.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>My exam timetable</title><style>' +
+    "body{font-family:system-ui,Arial,sans-serif;margin:32px;color:#1f2a1c}h1{color:#1f6b14;margin:0 0 4px}p{color:#5f6a58;margin:0 0 20px}" +
+    "table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #ccc}th{font-size:13px;color:#5f6a58}" +
+    "</style></head><body><h1>My exam timetable</h1><p>" + data.units.length + " units · made with Study Tracker</p>" +
+    "<table><thead><tr><th>Date</th><th>Time</th><th>Code</th><th>Unit</th><th>Venue</th></tr></thead><tbody>" + rows + "</tbody></table></body></html>");
+  page.document.close();
+  page.focus();
+  page.print();
+}
+
+// ---------- Revision plan ----------
+
+function minutesToTime(mins) { return pad2(Math.floor(mins / 60)) + ":" + pad2(mins % 60); }
+
+// The first free time on a day for a revision session, or null if the day is full
+function freeRevisionSlot(day, opts) {
+  const busy = data.revision.filter(function (r) { return r.date === day; })
+    .concat(data.exams.filter(function (e) { return e.date === day && examComplete(e); }));
+  const sessionsThatDay = data.revision.filter(function (r) { return r.date === day; }).length;
+  if (sessionsThatDay >= opts.perDay) return null;
+  const nowMins = day === todayString() ? new Date().getHours() * 60 + new Date().getMinutes() : -1;
+  for (let i = 0; i < 8; i++) {
+    const start = minutesOfDay(opts.time) + i * (opts.length + 30);   // 30 minute break between sessions
+    const end = start + opts.length;
+    if (end > 22 * 60) return null;                                      // nothing after 10 PM
+    if (start <= nowMins) continue;                                      // already passed today
+    const clash = busy.some(function (b) { return start < minutesOfDay(b.end) && minutesOfDay(b.start) < end; });
+    if (!clash) return { start: minutesToTime(start), end: minutesToTime(end) };
+  }
+  return null;
+}
+
+// Make the plan: for each exam (earliest first), walk back from the day before it and
+// put one session per day until the unit has enough sessions.
+function makeExamRevisionPlan(opts) {
+  const exams = sortedExams().filter(function (e) { return examComplete(e) && examStartTime(e) > new Date() && e.date > opts.from; });
+  if (exams.length === 0) { alert("There are no upcoming exams after " + examShortDate(opts.from) + " to plan for."); return; }
+  const autoLeft = data.revision.filter(function (r) { return r.auto && !r.done; }).length;
+  if (autoLeft && !confirm("Make a new plan? Your " + autoLeft + " planned sessions that are not ticked will be replaced. Sessions you added yourself stay.")) return;
+  data.revision = data.revision.filter(function (r) { return r.done || !r.auto; });   // keep ticked and your own
+
+  const short = [];
+  let made = 0;
+  exams.forEach(function (exam) {
+    const have = data.revision.filter(function (r) { return r.unit === exam.unit && r.date >= opts.from && r.date < exam.date; }).length;
+    let need = opts.perUnit - have;
+    for (let day = addDays(exam.date, -1); need > 0 && day >= opts.from; day = addDays(day, -1)) {
+      if (data.revision.some(function (r) { return r.date === day && r.unit === exam.unit; })) continue;   // one per unit per day
+      const slot = freeRevisionSlot(day, opts);
+      if (!slot) continue;
+      data.revision.push({ id: makeId(), unit: exam.unit, date: day, start: slot.start, end: slot.end, done: false, auto: true });
+      need--;
+      made++;
+    }
+    if (need > 0) short.push(exam.unit + " (" + need + " missing)");
+  });
+  saveData();
+  renderAll();
+  toast("Revision plan ready: " + made + " sessions ✓");
+  if (short.length) alert("Not enough free days for: " + short.join(", ") + ".\nStart earlier, or allow more sessions a day.");
+}
+
+// The exam a revision session is for
+function examForUnit(code) {
+  return sortedExams().find(function (e) { return e.unit === code && examComplete(e) && examEndTime(e) > new Date(); });
+}
+
+function renderRevision() {
+  // the unit list in "Add a session yourself": units with exams first
+  const select = $("revUnit");
+  const previous = select.value;
+  const withExam = data.units.filter(function (u) { return data.exams.some(function (e) { return e.unit === u.code; }); });
+  const others = data.units.filter(function (u) { return withExam.indexOf(u) === -1; });
+  select.innerHTML = withExam.concat(others).map(function (u) {
+    return '<option value="' + escapeHTML(u.code) + '">' + escapeHTML(u.code + (u.name ? " – " + u.name : "")) + "</option>";
+  }).join("");
+  if (previous) select.value = previous;
+
+  const showPast = $("revShowPast").checked;
+  const today = todayString();
+  const list = data.revision.filter(function (r) { return showPast || r.date >= today || !r.done && r.date >= addDays(today, -1); })
+    .sort(function (a, b) { return (a.date + a.start).localeCompare(b.date + b.start); });
+  if (list.length === 0) {
+    $("revList").innerHTML = '<li class="empty">' + (data.revision.length ? "No upcoming sessions." : "No revision sessions yet. Press ✨ Make my revision plan.") + "</li>";
+    return;
+  }
+  let html = "", lastDate = "";
+  list.forEach(function (r) {
+    if (r.date !== lastDate) {
+      html += '<li class="rev-day">' + (r.date === today ? "Today · " : r.date === addDays(today, 1) ? "Tomorrow · " : "") + longDate(r.date) + "</li>";
+      lastDate = r.date;
+    }
+    const exam = examForUnit(r.unit);
+    const examText = exam ? "Exam " + (exam.date === r.date ? "today" : examShortDate(exam.date)) + " at " + formatTime(exam.start) : "";
+    html += '<li class="' + (r.done ? "done" : "") + (r.date < today ? " past" : "") + '">' +
+      '<input type="checkbox" ' + (r.done ? "checked" : "") + ' onchange="toggleRevision(\'' + r.id + '\')" aria-label="Done">' +
+      '<div class="grow"><span class="title"><strong>' + escapeHTML(r.unit) + "</strong> " + escapeHTML(unitName(r.unit) || "") + "</span>" +
+      '<div class="meta">' + formatTime(r.start) + " – " + formatTime(r.end) + (examText ? " · " + examText : "") + (r.auto ? "" : " · added by you") + "</div></div>" +
+      '<button class="icon-btn" title="Delete" onclick="deleteRevision(\'' + r.id + '\')">✕</button></li>';
+  });
+  $("revList").innerHTML = html;
+}
+
+// Ticking a session adds its time to your study sessions (Dashboard hours); unticking removes it
+function toggleRevision(id) {
+  const r = data.revision.find(function (x) { return x.id === id; });
+  r.done = !r.done;
+  if (r.done) {
+    const unit = findUnitByCode(r.unit);
+    const session = { id: makeId(), unitId: unit ? unit.id : "", minutes: minutesOfDay(r.end) - minutesOfDay(r.start), date: r.date > todayString() ? todayString() : r.date };
+    data.sessions.push(session);
+    r.sessionId = session.id;
+    toast("Revision done: " + r.unit + " 💪");
+    confetti();
+  } else if (r.sessionId) {
+    data.sessions = data.sessions.filter(function (s) { return s.id !== r.sessionId; });
+    r.sessionId = null;
+  }
+  saveData();
+  renderAll();
+}
+
+function deleteRevision(id) {
+  const r = data.revision.find(function (x) { return x.id === id; });
+  if (r && r.sessionId) data.sessions = data.sessions.filter(function (s) { return s.id !== r.sessionId; });
+  data.revision = data.revision.filter(function (x) { return x.id !== id; });
+  saveData();
+  renderAll();
+}
+
+// ---------- Buttons and forms ----------
+
+function setupExams() {
+  document.querySelectorAll(".ex-option").forEach(function (button) {
+    button.addEventListener("click", function () {
+      if (button.dataset.ex !== "add") stopEditExam();
+      showExamOption(button.dataset.ex);
+    });
+  });
+
+  // Upload a file
+  $("examFile").addEventListener("change", async function () {
+    const file = this.files[0];
+    if (!file) return;
+    $("examPreview").innerHTML = '<div class="card"><p class="hint">Reading ' + escapeHTML(file.name) + " and looking for your units…</p></div>";
+    try {
+      showExamPreview(await readExamFile(file), file.name);
+    } catch (error) {
+      $("examPreview").innerHTML = '<div class="card"><p class="tt-warn">Couldn\'t read this file (' + escapeHTML(error.message) + '). Try "Paste the text" instead.</p></div>';
+    }
+    this.value = "";   // so the same file can be chosen again
+  });
+
+  // Paste the text
+  $("examPasteGo").addEventListener("click", function () {
+    const text = $("examPaste").value;
+    if (!text.trim()) { toast("Paste the timetable first"); return; }
+    examFromPdf = false;
+    showExamPreview(textToRows(text, false), "the pasted text");
+  });
+
+  // Add or edit one exam
+  $("examForm").addEventListener("submit", function (event) {
+    event.preventDefault();
+    const details = {
+      unit: ensureUnit($("examUnit").value, "").code,
+      date: $("examDate").value,
+      start: $("examStart").value,
+      end: $("examEnd").value,
+      venue: $("examVenue").value.trim()
+    };
+    if (details.end <= details.start) { alert("The end time must be after the start time."); return; }
+    if (editingExamId) {
+      Object.assign(data.exams.find(function (e) { return e.id === editingExamId; }), details);
+      toast("Exam updated ✓");
+    } else {
+      details.id = makeId();
+      data.exams.push(details);
+      toast("Exam added ✓");
+    }
+    saveData();
+    stopEditExam();
+    renderAll();
+  });
+  $("examCancel").addEventListener("click", stopEditExam);
+
+  // Download, print, calendar, clear
+  $("examCsv").addEventListener("click", function () {
+    if (!data.exams.length) { toast("No exams to download yet"); return; }
+    downloadFile("my-exam-timetable.csv", "text/csv", examCSV());
+  });
+  $("examPrint").addEventListener("click", printExams);
+  $("examCalendar").addEventListener("click", function () {
+    if (!data.exams.some(examComplete)) { toast("Add your exams first"); return; }
+    downloadFile("my-exams.ics", "text/calendar", examCalendar());
+    toast("Open the downloaded file to add your exams to your calendar 📅");
+  });
+  $("examClear").addEventListener("click", function () {
+    if (!data.exams.length) return;
+    if (!confirm("Delete all " + data.exams.length + " exams and your revision plan?")) return;
+    data.exams = [];
+    data.revision = data.revision.filter(function (r) { return r.done; });
+    saveData();
+    renderAll();
+  });
+
+  // Countdown notification on / off. Turning it on shows one straight away.
+  showCountdownToggle();
+  $("examCountdownToggle").addEventListener("change", function () {
+    try { localStorage.setItem(EXAM_COUNTDOWN_KEY, this.checked ? "on" : "off"); } catch (error) {}
+    showCountdownToggle();
+    if (!this.checked) { toast("Countdown notifications off"); return; }
+    const notice = countdownNotice(sortedExams().filter(examComplete), new Date());
+    if (!remindersOn()) toast("Turn on 🔔 reminders on the Home page to get it on your phone");
+    else if (notice) { sendNotification(notice.title, notice.body, { tag: "exam-countdown" }); }
+  });
+
+  // Revision plan
+  $("planFrom").value = todayString();
+  $("revDate").value = todayString();
+  $("planForm").addEventListener("submit", function (event) {
+    event.preventDefault();
+    makeExamRevisionPlan({
+      from: $("planFrom").value,
+      time: $("planTime").value,
+      length: Number($("planLength").value),
+      perUnit: Number($("planPerUnit").value),
+      perDay: Number($("exPlanPerDay").value)
+    });
+  });
+  $("revForm").addEventListener("submit", function (event) {
+    event.preventDefault();
+    const start = $("revStart").value, end = $("revEnd").value;
+    if (end <= start) { alert("The end time must be after the start time."); return; }
+    data.revision.push({ id: makeId(), unit: $("revUnit").value, date: $("revDate").value, start: start, end: end, done: false, auto: false });
+    saveData();
+    renderAll();
+    toast("Revision session added ✓");
+  });
+  $("revShowPast").addEventListener("change", renderRevision);
+  $("revClear").addEventListener("click", function () {
+    const left = data.revision.filter(function (r) { return !r.done; }).length;
+    if (!left || !confirm("Delete the " + left + " revision sessions you haven't ticked?")) return;
+    data.revision = data.revision.filter(function (r) { return r.done; });
+    saveData();
+    renderAll();
+  });
+}
+
+// The exam reminder messages in the voice the user picked (bro / sis / boss); bro's if that voice has none
+function examLines(kind) {
+  const set = typeof myMessages === "function" ? myMessages() : broMessages;
+  return (set && set[kind]) || broMessages[kind];
+}
+
+// ---------- Countdown notification (NEW) ----------
+const EXAM_COUNTDOWN_KEY = "studyTrackerExamCountdown";   // "off" when you switch it off
+
+function examCountdownOn() {
+  try { return localStorage.getItem(EXAM_COUNTDOWN_KEY) !== "off"; } catch (error) { return true; }
+}
+
+// The words of the countdown notification for the next exam (null if all exams are done)
+function countdownNotice(exams, now) {
+  const next = exams.find(function (e) { return examEndTime(e) > now; });
+  if (!next) return null;
+  const left = exams.filter(function (e) { return examEndTime(e) > now; }).length;
+  const writing = examStartTime(next) <= now;
+  const mins = Math.max(1, Math.round(((writing ? examEndTime(next) : examStartTime(next)) - now) / 60000));
+  const dayNumber = Math.floor(Date.now() / 86400000);   // the same cheer line all day
+  return {
+    title: writing ? "✍️ " + next.unit + " · " + countdown(mins) + " left" : "⏳ " + countdown(mins) + " to " + next.unit,
+    body: examShortDate(next.date) + " · " + formatTime(next.start) + (next.venue ? " · " + next.venue : "") + " · " +
+      left + " paper" + (left === 1 ? "" : "s") + " left\n" + examLines("countdown")[dayNumber % examLines("countdown").length]
+  };
+}
+
+// Update the countdown notification if it is still on the phone (if you swiped it away, leave it)
+async function refreshCountdownNotice(notice) {
+  try {
+    const registration = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (!registration || !registration.getNotifications) return;
+    const shown = await registration.getNotifications({ tag: "exam-countdown" });
+    if (!shown.length || shown[0].title === notice.title) return;
+    await registration.showNotification(notice.title, {
+      body: notice.body, tag: "exam-countdown", silent: true, renotify: false,
+      icon: "images/icon-192.png", badge: "images/icon-192.png"
+    });
+  } catch (error) {}
+}
+
+function showCountdownToggle() {
+  $("examCountdownToggle").checked = examCountdownOn();
+  $("examCountdownHint").textContent = examCountdownOn() && !remindersOn() ? "(turn on 🔔 reminders on the Home page too)" : "";
+}
+
+// ---------- Exam reminders (called every minute by checkReminders) ----------
+function checkExamReminders(now) {
+  const exams = sortedExams().filter(examComplete);
+  const hour = now.getHours();
+  // While you are writing an exam the phone must NOT buzz: reminders wait until the paper ends
+  // (only quiet updates of the countdown notification happen)
+  const writingNow = exams.some(function (e) { return examStartTime(e) <= now && examEndTime(e) > now; });
+
+  // a) a week and 3 days before the FIRST exam: "exams start in 7 days"
+  const first = exams[0];
+  if (first && hour >= 7) {
+    const days = daysUntil(first.date);
+    const key = "examsStart:" + days + ":" + first.date;
+    if ((days === 7 || days === 3) && !writingNow && !alreadySent(key)) {
+      markSent(key);
+      sendNotification("📅 Exams start in " + days + " days",
+        fillIn(pick(examLines("examsStart")), { days: days, count: exams.length }) +
+        "\nFirst paper: " + first.unit + " · " + longDate(first.date) + " at " + formatTime(first.start) + (first.venue ? " · " + first.venue : ""));
+    }
+  }
+
+  exams.forEach(function (e) {
+    const minsLeft = Math.round((examStartTime(e) - now) / 60000);
+    if (minsLeft <= 0) return;
+    const days = daysUntil(e.date);
+    const values = { unit: e.unit, time: formatTime(e.start), room: e.venue || "the venue", mins: minsLeft };
+    let key = null, title, list;
+    if (minsLeft <= 60) { key = "exam:" + e.id + ":hour"; title = "⏰ " + e.unit + " exam in " + minsLeft + " min"; list = examLines("examHour"); }
+    else if (days === 0 && hour >= 6) { key = "exam:" + e.id + ":today"; title = "📝 " + e.unit + " exam TODAY · " + formatTime(e.start); list = examLines("examToday"); }
+    else if (days === 1 && hour >= 7) { key = "exam:" + e.id + ":tomorrow"; title = "📝 " + e.unit + " exam tomorrow · " + formatTime(e.start); list = examLines("examTomorrow"); }
+    if (!key || writingNow || alreadySent(key)) return;
+    markSent(key);
+    sendNotification(title, fillIn(pick(list), values) + (e.venue ? "\n📍 " + e.venue : "") +
+      (minsLeft > 60 ? "\n⏳ " + countdown(minsLeft) + " to go" : ""));
+  });
+
+  // c) NEW: the countdown notification, once each morning from 2 weeks before exams until the last paper
+  if (examCountdownOn() && exams.length && daysUntil(exams[0].date) <= 14) {
+    const notice = countdownNotice(exams, now);
+    if (notice) {
+      const dayKey = "examCountdown:" + todayString();
+      if (!alreadySent(dayKey) && hour >= 7 && !writingNow) {
+        markSent(dayKey);
+        sendNotification(notice.title, notice.body, { tag: "exam-countdown" });
+      } else if (alreadySent(dayKey)) {
+        refreshCountdownNotice(notice);   // keep the time in it correct, quietly
+      }
+    }
+  }
+
+  // b) 10 minutes before each revision session
+  data.revision.forEach(function (r) {
+    if (r.done || r.date !== todayString()) return;
+    const minsLeft = minutesOfDay(r.start) - (hour * 60 + now.getMinutes());
+    if (minsLeft <= 0 || minsLeft > 10 || writingNow) return;
+    const key = "revision:" + r.id;
+    if (alreadySent(key)) return;
+    markSent(key);
+    const exam = examForUnit(r.unit);
+    sendNotification("📖 Revision: " + r.unit + " at " + formatTime(r.start),
+      fillIn(pick(examLines("revisionNow")), { unit: r.unit, time: formatTime(r.start), mins: minsLeft }) +
+      (exam ? "\nExam: " + examShortDate(exam.date) + " at " + formatTime(exam.start) : ""));
+  });
+}
+
+
+/* ---------------------------------------------------------
    16. START THE APP
    renderAll() redraws every part of the page from "data".
    We call it whenever something changes.
@@ -2653,13 +3845,18 @@ function renderAll() {
   renderHome();
   renderNotes();
   renderExtras();   // countdown, attendance, goals, exams (section 20)
+  renderExamTimetable();
+  renderExamBanners();
 }
 
 // Redraw the timetable every minute so "Now" and faded classes stay correct
 setInterval(function () {
   renderTimetable();
   renderTodayClasses();
+  renderExamTimetable();      // keeps the exam list up to date
+  renderExamBanners();
 }, 60 * 1000);
+setInterval(function () { tickCountdowns(true); }, 1000);   // the exam countdowns tick every second
 
 migrateOldVersion();   // moves data from the old one-person version into an account (runs once)
 setupNavigation();
@@ -2676,6 +3873,7 @@ setupHome();
 setupInstall();
 setupReminders();
 setupNotes();
+setupExams();
 $("taskDue").value = todayString();
 renderAll();
 setupProfile();

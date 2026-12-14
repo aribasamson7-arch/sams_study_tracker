@@ -3979,7 +3979,7 @@ async function loginWithFingerprint() {
     if (error.name === "NotAllowedError") {
       $("loginError").textContent = "Fingerprint cancelled. Tap 👆 to try again, or type your password.";
     } else {
-      $("loginError").textContent = "Fingerprint didn't work here. Please type your password.";
+      $("loginError").textContent = "Fingerprint isn't available on this device right now. Please type your password.";
     }
     console.log("Fingerprint login:", error);
   }
@@ -4001,7 +4001,11 @@ async function showFingerButton(autoStart) {
   const account = findAccount($("loginUser").value);
   const ready = account && getFingerId(account.user) && await fingerprintAvailable();
   $("fingerBox").hidden = !ready;
-  if (ready && autoStart) setTimeout(loginWithFingerprint, 400);   // some phones need a tap first; then the 👆 button is there
+  // Ask for the finger straight away only on phones / tablets. On a computer, Windows Hello
+  // opens a box that covers the app (and says "biometric unavailable" if the reader isn't ready),
+  // so there you tap the 👆 button when you want it.
+  const phone = window.matchMedia && matchMedia("(pointer: coarse)").matches;
+  if (ready && autoStart && phone) setTimeout(loginWithFingerprint, 400);   // some phones need a tap first; then the 👆 button is there
 }
 
 function setupFingerprint() {
